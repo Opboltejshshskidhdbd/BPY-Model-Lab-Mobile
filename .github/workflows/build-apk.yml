@@ -38,27 +38,35 @@ jobs:
       - name: Make Gradlew Executable
         run: chmod +x gradlew
 
-      - name: Generate Debug Keystore
+      - name: Setup Keystores for CI Build
         run: |
-          keytool -genkey -v -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          if [ ! -f debug.keystore ]; then
+            echo "Generating debug.keystore..."
+            keytool -genkey -v -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          else
+            echo "debug.keystore already exists, skipping."
+          fi
 
-      - name: Generate Release Keystore
-        run: |
-          keytool -genkey -v -keystore my-upload-key.jks \
-            -storepass android \
-            -alias upload \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Release,O=Android,C=US"
+          if [ ! -f my-upload-key.jks ]; then
+            echo "Generating my-upload-key.jks..."
+            keytool -genkey -v -keystore my-upload-key.jks \
+              -storepass android \
+              -alias upload \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Release,O=Android,C=US"
+          else
+            echo "my-upload-key.jks already exists, skipping."
+          fi
 
       - name: Build Debug APK
         run: ./gradlew assembleDebug --stacktrace
