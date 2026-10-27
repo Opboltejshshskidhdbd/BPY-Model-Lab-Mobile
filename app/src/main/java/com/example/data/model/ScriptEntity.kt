@@ -20,6 +20,7 @@ data class ScriptEntity(
 data class ExecutionResult(
     val success: Boolean,
     val glbBase64: String? = null,
+    val meshJson: String? = null,
     val objText: String? = null,
     val vertexCount: Int = 0,
     val faceCount: Int = 0,

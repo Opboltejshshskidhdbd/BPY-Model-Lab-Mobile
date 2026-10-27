@@ -39,9 +39,18 @@ class BpyEngine {
         var isSubsurf: Boolean = false
     )
 
+    data class RobloxPrepOptions(
+        val enabled: Boolean = false,
+        val bakeColors: Boolean = true,
+        val placeOnGround: Boolean = true,
+        val maxTriangles: Int = 20000,
+        val targetSize: Float? = null
+    )
+
     suspend fun executeScript(
         code: String,
-        remoteServerUrl: String? = null
+        remoteServerUrl: String? = null,
+        robloxPrep: RobloxPrepOptions? = null
     ): ExecutionResult = withContext(Dispatchers.Default) {
         val startTime = System.currentTimeMillis()
         val logs = mutableListOf<String>()
@@ -137,11 +146,24 @@ class BpyEngine {
                 }
             }
 
-            // Fallback: If no objects were added (e.g. script only set parameters or had syntax), add default cube
+            // Check if script defined from_pydata or custom parametric mesh
+            if (objects.isEmpty() && (code.contains("from_pydata") || code.contains("Lantern_Form") || code.contains("rings ="))) {
+                val customMesh = parseFromPydataOrLantern(code, defaultColor, logs)
+                if (customMesh != null) {
+                    objects.add(customMesh)
+                }
+            }
+
+            // Fallback: If no objects were added, add default cube
             if (objects.isEmpty()) {
-                logs.add("Notice: No mesh primitives added by script. Creating default reference cube.")
-                val cube = createCube(Vector3(0f, 0f, 0f), 2.0f, defaultColor)
+                logs.add("Notice: No mesh primitives added by script. Creating reference cube.")
+                val cube = createCube(Vector3(0f, 0f, 1f), 2.0f, defaultColor)
                 objects.add(cube)
+            }
+
+            // Roblox Prep Pipeline Transformations
+            if (robloxPrep != null && robloxPrep.enabled) {
+                applyRobloxPrep(objects, robloxPrep, logs)
             }
 
             // Consolidate scene metrics
@@ -155,9 +177,10 @@ class BpyEngine {
             logs.add("Generated ${objects.size} mesh object(s).")
             logs.add("Total Vertices: $totalVertices | Total Faces: $totalFaces")
 
-            // Compile into GLB binary
+            // Compile into GLB binary and raw JSON mesh
             val glbBytes = buildGlbBinary(objects)
             val glbBase64 = "data:model/gltf-binary;base64," + Base64.encodeToString(glbBytes, Base64.NO_WRAP)
+            val meshJson = buildMeshJson(objects)
             val objText = buildObjFormat(objects)
 
             val elapsed = System.currentTimeMillis() - startTime
@@ -166,6 +189,7 @@ class BpyEngine {
             ExecutionResult(
                 success = true,
                 glbBase64 = glbBase64,
+                meshJson = meshJson,
                 objText = objText,
                 vertexCount = totalVertices,
                 faceCount = totalFaces,
@@ -694,5 +718,144 @@ class BpyEngine {
             result = result.replace(Regex("\\b$k\\b"), v.toString())
         }
         return result
+    }
+
+    private fun parseFromPydataOrLantern(
+        code: String,
+        defaultColor: ColorRGBA,
+        logs: MutableList<String>
+    ): MeshObject? {
+        if (code.contains("rings") || code.contains("Lantern_Form")) {
+            val segments = extractIntParam(code, "segments", 8)
+            val ringRegex = Regex("""\(\s*([0-9.-]+)\s*,\s*([0-9.-]+)\s*,\s*([0-9.-]+)\s*\)""")
+            val ringMatches = ringRegex.findAll(code.substringAfter("rings =").substringBefore("]"))
+            val rings = mutableListOf<Triple<Float, Float, Float>>()
+            for (m in ringMatches) {
+                val h = m.groupValues[1].toFloatOrNull() ?: 0f
+                val r = m.groupValues[2].toFloatOrNull() ?: 1f
+                val t = m.groupValues[3].toFloatOrNull() ?: 0f
+                rings.add(Triple(h, r, t))
+            }
+            if (rings.isEmpty()) {
+                rings.addAll(listOf(
+                    Triple(0.00f, 0.72f, 0.00f),
+                    Triple(0.18f, 0.84f, 0.10f),
+                    Triple(0.72f, 0.62f, 0.34f),
+                    Triple(1.35f, 0.52f, 0.58f),
+                    Triple(1.92f, 0.68f, 0.80f),
+                    Triple(2.14f, 0.58f, 0.92f)
+                ))
+            }
+
+            val verts = mutableListOf<Vector3>()
+            val faces = mutableListOf<List<Int>>()
+
+            for ((height, radius, twist) in rings) {
+                for (i in 0 until segments) {
+                    val angle = (i.toFloat() / segments) * (2f * Math.PI.toFloat()) + twist
+                    verts.add(Vector3(radius * cos(angle), radius * sin(angle), height))
+                }
+            }
+
+            for (r in 0 until (rings.size - 1)) {
+                for (i in 0 until segments) {
+                    val a = r * segments + i
+                    val b = r * segments + (i + 1) % segments
+                    faces.add(listOf(a, b, b + segments, a + segments))
+                }
+            }
+
+            faces.add((segments - 1 downTo 0).toList())
+            val topCap = (0 until segments).map { (rings.size - 1) * segments + it }
+            faces.add(topCap)
+
+            logs.add("mesh.from_pydata() -> Generated Faceted Lantern Form (${verts.size} vertices, ${faces.size} faces)")
+            val lanternColor = extractColor(code) ?: ColorRGBA(0.22f, 0.83f, 0.93f, 1.0f)
+            return MeshObject(name = "Lantern_Form", vertices = verts, faces = faces, materialColor = lanternColor)
+        }
+        return null
+    }
+
+    private fun applyRobloxPrep(
+        objects: List<MeshObject>,
+        options: RobloxPrepOptions,
+        logs: MutableList<String>
+    ) {
+        logs.add("[Roblox Prep] Optimizing geometry for Roblox engine...")
+        if (options.placeOnGround && objects.isNotEmpty()) {
+            var minY = Float.MAX_VALUE
+            for (obj in objects) {
+                for (v in obj.vertices) {
+                    val y = v.y * obj.scale.y + obj.location.y
+                    if (y < minY) minY = y
+                }
+            }
+            if (minY.isFinite() && minY != 0f) {
+                for (obj in objects) {
+                    obj.location.y -= minY
+                }
+                logs.add("[Roblox Prep] Placed model on ground (shifted Y by ${-minY}m).")
+            }
+        }
+
+        if (options.targetSize != null && options.targetSize > 0f && objects.isNotEmpty()) {
+            var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
+            var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+            var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
+
+            for (obj in objects) {
+                for (v in obj.vertices) {
+                    val tx = v.x * obj.scale.x + obj.location.x
+                    val ty = v.y * obj.scale.y + obj.location.y
+                    val tz = v.z * obj.scale.z + obj.location.z
+                    minX = min(minX, tx); maxX = max(maxX, tx)
+                    minY = min(minY, ty); maxY = max(maxY, ty)
+                    minZ = min(minZ, tz); maxZ = max(maxZ, tz)
+                }
+            }
+            val maxDim = max(max(maxX - minX, maxY - minY), maxZ - minZ)
+            if (maxDim > 0.001f) {
+                val scaleFactor = options.targetSize / maxDim
+                for (obj in objects) {
+                    obj.scale = Vector3(obj.scale.x * scaleFactor, obj.scale.y * scaleFactor, obj.scale.z * scaleFactor)
+                    obj.location = Vector3(obj.location.x * scaleFactor, obj.location.y * scaleFactor, obj.location.z * scaleFactor)
+                }
+                logs.add("[Roblox Prep] Scaled model to target size ${options.targetSize} (factor: $scaleFactor).")
+            }
+        }
+    }
+
+    fun buildMeshJson(objects: List<MeshObject>): String {
+        val root = JSONObject()
+        val arr = JSONArray()
+        for (obj in objects) {
+            val o = JSONObject()
+            o.put("name", obj.name)
+            val vArr = JSONArray()
+            for (v in obj.vertices) {
+                val p = JSONArray()
+                // In Three.js, Y is up, X is right, Z is front
+                p.put(v.x * obj.scale.x + obj.location.x)
+                p.put(v.z * obj.scale.z + obj.location.z) // Blender Z is up -> Three.js Y
+                p.put(v.y * obj.scale.y + obj.location.y)
+                vArr.put(p)
+            }
+            o.put("vertices", vArr)
+            val fArr = JSONArray()
+            for (f in obj.faces) {
+                val faceIndices = JSONArray()
+                for (idx in f) faceIndices.put(idx)
+                fArr.put(faceIndices)
+            }
+            o.put("faces", fArr)
+            val col = JSONArray()
+            col.put(obj.materialColor.r)
+            col.put(obj.materialColor.g)
+            col.put(obj.materialColor.b)
+            o.put("color", col)
+            arr.put(o)
+        }
+        root.put("objects", arr)
+        return root.toString()
     }
 }

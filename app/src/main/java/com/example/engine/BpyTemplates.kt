@@ -12,137 +12,210 @@ object BpyTemplates {
     val list: List<BpyTemplate> = listOf(
         BpyTemplate(
             id = "default_cube",
-            title = "Blender Default Scene",
+            title = "Blender Reference Cube",
             category = "Basics",
-            description = "Standard Blender starting point with colored reference cube and coordinate origin.",
+            description = "Standard Blender starting point with gold metallic cube at coordinate origin.",
             code = """
 import bpy
 
-# Clear existing mesh objects
-bpy.ops.mesh.primitive_cube_add(size=2.0, location=(0, 0, 0))
+# Clear existing objects and add cube
+bpy.ops.mesh.primitive_cube_add(size=2.0, location=(0, 0, 1.0))
 
-# Create gold metallic material
-mat = bpy.data.materials.new(name="BlenderGold")
-mat.diffuse_color = (0.95, 0.65, 0.15, 1.0)
+mat = bpy.data.materials.new("BlenderGold")
+mat.diffuse_color = (0.96, 0.47, 0.13, 1.0)
 print("Created standard reference cube at origin.")
             """.trimIndent()
         ),
         BpyTemplate(
-            id = "castle_tower",
-            title = "Medieval Castle Tower",
-            category = "Architecture",
-            description = "A cylindrical castle watchtower with battlements and spiral stairs.",
+            id = "lantern_form",
+            title = "Faceted Lantern Form",
+            category = "Signature",
+            description = "The signature BPy Model Lab parametric twisted lantern with stacked faceted rings.",
             code = """
 import bpy
 import math
 
-# Tower Base Cylinder
-bpy.ops.mesh.primitive_cylinder_add(radius=2.5, depth=8.0, vertices=28, location=(0, 0, 4.0))
+# A faceted, twisted lantern form
+segments = 8
+rings = [
+    (0.00, 0.72, 0.00),
+    (0.18, 0.84, 0.10),
+    (0.72, 0.62, 0.34),
+    (1.35, 0.52, 0.58),
+    (1.92, 0.68, 0.80),
+    (2.14, 0.58, 0.92),
+]
 
-# Tower Roof Cone
-bpy.ops.mesh.primitive_cone_add(radius1=3.0, depth=3.5, vertices=28, location=(0, 0, 9.5))
+vertices = []
+faces = []
 
-# Spiral Stone Steps around tower
-for i in range(12):
-    angle = i * 0.45
-    r = 3.2
-    x = r * math.cos(angle)
-    y = r * math.sin(angle)
-    z = i * 0.6 + 0.5
-    bpy.ops.mesh.primitive_cube_add(size=0.8, scale=(1.4, 0.6, 0.2), location=(x, y, z))
+for height, radius, twist in rings:
+    for i in range(segments):
+        angle = (i / segments) * 6.28318 + twist
+        vertices.append((
+            math.cos(angle) * radius,
+            math.sin(angle) * radius,
+            height
+        ))
 
-print("Castle Watchtower generated with spiral stairs!")
+for ring in range(len(rings) - 1):
+    for i in range(segments):
+        a = ring * segments + i
+        b = ring * segments + (i + 1) % segments
+        faces.append((a, b, b + segments, a + segments))
+
+faces.append(tuple(range(segments - 1, -1, -1)))
+faces.append(tuple((len(rings) - 1) * segments + i for i in range(segments)))
+
+mesh = bpy.data.meshes.new("Lantern_Form")
+mesh.from_pydata(vertices, [], faces)
+
+glass = bpy.data.materials.new("Lagoon Glass")
+glass.diffuse_color = (0.22, 0.83, 0.93, 1.0)
+print("Lantern Form generated with %d vertices and %d faces" % (len(vertices), len(faces)))
             """.trimIndent()
         ),
         BpyTemplate(
-            id = "scifi_crate",
-            title = "Sci-Fi Cargo Crate",
-            category = "Game Assets",
-            description = "Reinforced sci-fi supply crate with beveled frame and cyber corner latches.",
-            code = """
-import bpy
-
-# Main Crate Body
-bpy.ops.mesh.primitive_cube_add(size=2.4, location=(0, 0, 1.2))
-
-# Top and Bottom Reinforcement Rings
-bpy.ops.mesh.primitive_torus_add(major_radius=1.35, minor_radius=0.18, location=(0, 0, 2.0))
-bpy.ops.mesh.primitive_torus_add(major_radius=1.35, minor_radius=0.18, location=(0, 0, 0.4))
-
-# Corner Protective Nodes
-bpy.ops.mesh.primitive_uv_sphere_add(radius=0.35, location=(1.1, 1.1, 2.3))
-bpy.ops.mesh.primitive_uv_sphere_add(radius=0.35, location=(-1.1, 1.1, 2.3))
-bpy.ops.mesh.primitive_uv_sphere_add(radius=0.35, location=(1.1, -1.1, 2.3))
-bpy.ops.mesh.primitive_uv_sphere_add(radius=0.35, location=(-1.1, -1.1, 2.3))
-
-print("Sci-Fi Cargo Crate successfully assembled.")
-            """.trimIndent()
-        ),
-        BpyTemplate(
-            id = "pine_tree",
-            title = "Low-Poly Pine Tree",
+            id = "low_poly_tree",
+            title = "Low-Poly Tree",
             category = "Nature",
-            description = "Stylized evergreen tree with stepped foliage tiers and wooden trunk.",
+            description = "Stylized tree with cylindrical wood trunk and tiered conical foliage.",
             code = """
 import bpy
 
 # Tree Trunk
-bpy.ops.mesh.primitive_cylinder_add(radius=0.4, depth=2.5, vertices=12, location=(0, 0, 1.25))
+bpy.ops.mesh.primitive_cylinder_add(vertices=8, radius=0.22, depth=1.4, location=(0, 0, 0.7))
+mat_bark = bpy.data.materials.new("Bark")
+mat_bark.diffuse_color = (0.35, 0.18, 0.08, 1.0)
 
-# Foliage Cones - Layer 1 (Bottom)
-bpy.ops.mesh.primitive_cone_add(radius1=2.4, depth=2.2, vertices=12, location=(0, 0, 2.8))
+# Foliage Tiers
+bpy.ops.mesh.primitive_cone_add(vertices=8, radius1=1.4, depth=1.3, location=(0, 0, 1.8))
+bpy.ops.mesh.primitive_cone_add(vertices=8, radius1=1.1, depth=1.2, location=(0, 0, 2.7))
+bpy.ops.mesh.primitive_cone_add(vertices=8, radius1=0.75, depth=1.1, location=(0, 0, 3.5))
 
-# Foliage Cones - Layer 2 (Middle)
-bpy.ops.mesh.primitive_cone_add(radius1=1.8, depth=2.0, vertices=12, location=(0, 0, 4.0))
+mat_leaves = bpy.data.materials.new("Leaves")
+mat_leaves.diffuse_color = (0.12, 0.65, 0.28, 1.0)
+print("Low-Poly Tree ready.")
+            """.trimIndent()
+        ),
+        BpyTemplate(
+            id = "crystal_cluster",
+            title = "Crystal Cluster",
+            category = "Fantasy",
+            description = "Spiky luminous crystal shard cluster growing from an irregular rock base.",
+            code = """
+import bpy
+import math
 
-# Foliage Cones - Layer 3 (Top Peak)
-bpy.ops.mesh.primitive_cone_add(radius1=1.2, depth=1.8, vertices=12, location=(0, 0, 5.1))
+# Rock Base
+bpy.ops.mesh.primitive_cylinder_add(vertices=8, radius=1.3, depth=0.4, location=(0, 0, 0.2))
 
-print("Low-Poly Pine Tree generated.")
+# Multiple Crystal Shards
+for i in range(7):
+    angle = i * 0.9
+    x = math.cos(angle) * 0.5
+    y = math.sin(angle) * 0.5
+    h = 1.0 + (i % 3) * 0.5
+    bpy.ops.mesh.primitive_cone_add(vertices=6, radius1=0.22, depth=h, location=(x, y, h / 2 + 0.3))
+
+mat_crystal = bpy.data.materials.new("Crystal")
+mat_crystal.diffuse_color = (0.28, 0.52, 1.0, 1.0)
+print("Crystal cluster ready.")
+            """.trimIndent()
+        ),
+        BpyTemplate(
+            id = "spotted_mushroom",
+            title = "Spotted Mushroom",
+            category = "Nature",
+            description = "Smooth capped mushroom with stem and round decorative spots.",
+            code = """
+import bpy
+
+# Mushroom Stem
+bpy.ops.mesh.primitive_cylinder_add(vertices=16, radius=0.3, depth=1.2, location=(0, 0, 0.6))
+
+# Mushroom Cap
+bpy.ops.mesh.primitive_uv_sphere_add(segments=20, ring_count=12, radius=1.1, location=(0, 0, 1.3))
+
+# Cap Spots
+bpy.ops.mesh.primitive_uv_sphere_add(radius=0.18, location=(0.4, 0.3, 1.8))
+bpy.ops.mesh.primitive_uv_sphere_add(radius=0.15, location=(-0.5, 0.2, 1.7))
+bpy.ops.mesh.primitive_uv_sphere_add(radius=0.16, location=(0.1, -0.6, 1.7))
+
+mat_cap = bpy.data.materials.new("Cap")
+mat_cap.diffuse_color = (0.92, 0.15, 0.18, 1.0)
+print("Mushroom ready.")
+            """.trimIndent()
+        ),
+        BpyTemplate(
+            id = "neon_ring",
+            title = "Neon Ring Stand",
+            category = "Sci-Fi",
+            description = "Sci-fi holographic glowing ring supported on a metallic podium.",
+            code = """
+import bpy
+
+# Glowing Ring
+bpy.ops.mesh.primitive_torus_add(major_radius=1.2, minor_radius=0.12, location=(0, 0, 1.8))
+
+# Metal Base and Post
+bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=0.8, depth=0.15, location=(0, 0, 0.08))
+bpy.ops.mesh.primitive_cylinder_add(vertices=16, radius=0.1, depth=0.9, location=(0, 0, 0.6))
+
+mat_neon = bpy.data.materials.new("Neon")
+mat_neon.diffuse_color = (1.0, 0.12, 0.65, 1.0)
+print("Neon ring stand ready.")
             """.trimIndent()
         ),
         BpyTemplate(
             id = "roblox_sword",
             title = "Roblox Fantasy Sword",
             category = "Roblox",
-            description = "Game-ready low-poly fantasy blade with guard, wrapped grip, and diamond pommel.",
+            description = "Game-ready low-poly fantasy blade with crossguard, grip, and diamond pommel.",
             code = """
 import bpy
 
 # Blade
-bpy.ops.mesh.primitive_cube_add(size=1.0, scale=(0.12, 0.5, 4.0), location=(0, 0, 3.2))
+bpy.ops.mesh.primitive_cube_add(size=1.0, scale=(0.12, 0.5, 3.8), location=(0, 0, 3.2))
 
 # Crossguard
-bpy.ops.mesh.primitive_cube_add(size=1.0, scale=(0.3, 1.8, 0.3), location=(0, 0, 1.1))
+bpy.ops.mesh.primitive_cube_add(size=1.0, scale=(0.35, 1.8, 0.3), location=(0, 0, 1.2))
 
 # Handle Grip
-bpy.ops.mesh.primitive_cylinder_add(radius=0.18, depth=1.2, vertices=16, location=(0, 0, 0.45))
+bpy.ops.mesh.primitive_cylinder_add(radius=0.18, depth=1.2, vertices=16, location=(0, 0, 0.5))
 
 # Pommel
 bpy.ops.mesh.primitive_uv_sphere_add(radius=0.32, location=(0, 0, -0.2))
 
+mat = bpy.data.materials.new("BladeMat")
+mat.diffuse_color = (0.85, 0.88, 0.95, 1.0)
 print("Fantasy Blade created for Roblox Open Cloud export.")
             """.trimIndent()
         ),
         BpyTemplate(
-            id = "mobius_math",
-            title = "Parametric Mobius Ring",
-            category = "Math & Physics",
-            description = "Mathematical surface with a single continuous boundary curve.",
+            id = "castle_tower",
+            title = "Castle Watchtower",
+            category = "Architecture",
+            description = "Cylindrical medieval watchtower with conical roof and spiral stairs.",
             code = """
 import bpy
 import math
 
-# Generate Mobius Strip Ring
-for i in range(24):
-    u = i * (2.0 * math.pi / 24)
-    v = math.sin(u * 0.5)
-    x = (2.5 + v * 0.4) * math.cos(u)
-    y = (2.5 + v * 0.4) * math.sin(u)
-    z = math.cos(u * 0.5) * 0.8
-    bpy.ops.mesh.primitive_cube_add(size=0.3, location=(x, y, z))
+# Watchtower Body
+bpy.ops.mesh.primitive_cylinder_add(radius=2.2, depth=7.0, vertices=24, location=(0, 0, 3.5))
 
-print("Mathematical Mobius geometry generated.")
+# Conical Roof
+bpy.ops.mesh.primitive_cone_add(radius1=2.8, depth=3.0, vertices=24, location=(0, 0, 8.5))
+
+# Spiral Stairs
+for i in range(10):
+    angle = i * 0.5
+    x = 2.8 * math.cos(angle)
+    y = 2.8 * math.sin(angle)
+    z = i * 0.6 + 0.6
+    bpy.ops.mesh.primitive_cube_add(size=0.8, scale=(1.2, 0.6, 0.2), location=(x, y, z))
+
+print("Castle Watchtower generated.")
             """.trimIndent()
         )
     )

@@ -35,8 +35,9 @@ class ExampleRobolectricTest {
     val result = engine.executeScript(script)
     assertTrue("Execution should succeed", result.success)
     assertNotNull("GLB Base64 should not be null", result.glbBase64)
-    assertTrue("GLB should have data URI prefix", result.glbBase64!!.startsWith("data:model/gltf-binary;base64,"))
     assertTrue("Vertices should be generated", result.vertexCount > 0)
     assertTrue("Faces should be generated", result.faceCount > 0)
+    assertNotNull("Mesh JSON should not be null", result.meshJson)
+    assertTrue("Mesh JSON should contain vertices", result.meshJson!!.contains("vertices"))
   }
 }

@@ -40,7 +40,7 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     val savedScripts: StateFlow<List<ScriptEntity>> = scriptDao.getAllScripts()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val _currentTitle = MutableStateFlow("Procedural Scene")
+    private val _currentTitle = MutableStateFlow("Blender Reference Cube")
     val currentTitle: StateFlow<String> = _currentTitle.asStateFlow()
 
     private val _currentCode = MutableStateFlow(BpyTemplates.list[0].code)
@@ -55,12 +55,39 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     private val _executionResult = MutableStateFlow<ExecutionResult?>(null)
     val executionResult: StateFlow<ExecutionResult?> = _executionResult.asStateFlow()
 
+    // 3D Viewport Controls
     private val _isWireframe = MutableStateFlow(false)
     val isWireframe: StateFlow<Boolean> = _isWireframe.asStateFlow()
 
     private val _autoRotate = MutableStateFlow(false)
     val autoRotate: StateFlow<Boolean> = _autoRotate.asStateFlow()
 
+    private val _showGrid = MutableStateFlow(true)
+    val showGrid: StateFlow<Boolean> = _showGrid.asStateFlow()
+
+    private val _showRefDummy = MutableStateFlow(false)
+    val showRefDummy: StateFlow<Boolean> = _showRefDummy.asStateFlow()
+
+    private val _cameraPreset = MutableStateFlow("iso")
+    val cameraPreset: StateFlow<String> = _cameraPreset.asStateFlow()
+
+    // Roblox Prep Pipeline
+    private val _robloxPrepEnabled = MutableStateFlow(false)
+    val robloxPrepEnabled: StateFlow<Boolean> = _robloxPrepEnabled.asStateFlow()
+
+    private val _robloxBakeColors = MutableStateFlow(true)
+    val robloxBakeColors: StateFlow<Boolean> = _robloxBakeColors.asStateFlow()
+
+    private val _robloxPlaceOnGround = MutableStateFlow(true)
+    val robloxPlaceOnGround: StateFlow<Boolean> = _robloxPlaceOnGround.asStateFlow()
+
+    private val _robloxMaxTriangles = MutableStateFlow("20000")
+    val robloxMaxTriangles: StateFlow<String> = _robloxMaxTriangles.asStateFlow()
+
+    private val _robloxTargetSize = MutableStateFlow("")
+    val robloxTargetSize: StateFlow<String> = _robloxTargetSize.asStateFlow()
+
+    // Panels & Modals
     private val _showAiSheet = MutableStateFlow(false)
     val showAiSheet: StateFlow<Boolean> = _showAiSheet.asStateFlow()
 
@@ -73,6 +100,13 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     private val _showExportDialog = MutableStateFlow(false)
     val showExportDialog: StateFlow<Boolean> = _showExportDialog.asStateFlow()
 
+    private val _showRobloxPanel = MutableStateFlow(false)
+    val showRobloxPanel: StateFlow<Boolean> = _showRobloxPanel.asStateFlow()
+
+    private val _showLibraryPanel = MutableStateFlow(false)
+    val showLibraryPanel: StateFlow<Boolean> = _showLibraryPanel.asStateFlow()
+
+    // AI State
     private val _isAiThinking = MutableStateFlow(false)
     val isAiThinking: StateFlow<Boolean> = _isAiThinking.asStateFlow()
 
@@ -83,7 +117,7 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     val enableHighThinking: StateFlow<Boolean> = _enableHighThinking.asStateFlow()
 
     init {
-        // Run default template on launch
+        // Run initial script on startup
         executeCurrentScript()
     }
 
@@ -107,6 +141,43 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         _autoRotate.value = !_autoRotate.value
     }
 
+    fun toggleGrid() {
+        _showGrid.value = !_showGrid.value
+    }
+
+    fun toggleRefDummy() {
+        _showRefDummy.value = !_showRefDummy.value
+    }
+
+    fun setCameraPreset(preset: String) {
+        _cameraPreset.value = preset
+    }
+
+    fun setRobloxPrepEnabled(enabled: Boolean) {
+        _robloxPrepEnabled.value = enabled
+        executeCurrentScript()
+    }
+
+    fun setRobloxBakeColors(bake: Boolean) {
+        _robloxBakeColors.value = bake
+        if (_robloxPrepEnabled.value) executeCurrentScript()
+    }
+
+    fun setRobloxPlaceOnGround(place: Boolean) {
+        _robloxPlaceOnGround.value = place
+        if (_robloxPrepEnabled.value) executeCurrentScript()
+    }
+
+    fun setRobloxMaxTriangles(max: String) {
+        _robloxMaxTriangles.value = max
+        if (_robloxPrepEnabled.value) executeCurrentScript()
+    }
+
+    fun setRobloxTargetSize(size: String) {
+        _robloxTargetSize.value = size
+        if (_robloxPrepEnabled.value) executeCurrentScript()
+    }
+
     fun setShowAiSheet(show: Boolean) {
         _showAiSheet.value = show
     }
@@ -123,6 +194,14 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         _showExportDialog.value = show
     }
 
+    fun setShowRobloxPanel(show: Boolean) {
+        _showRobloxPanel.value = show
+    }
+
+    fun setShowLibraryPanel(show: Boolean) {
+        _showLibraryPanel.value = show
+    }
+
     fun setEnableHighThinking(enabled: Boolean) {
         _enableHighThinking.value = enabled
     }
@@ -130,7 +209,18 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     fun executeCurrentScript() {
         viewModelScope.launch {
             _isExecuting.value = true
-            val result = engine.executeScript(_currentCode.value)
+            val robloxOptions = BpyEngine.RobloxPrepOptions(
+                enabled = _robloxPrepEnabled.value,
+                bakeColors = _robloxBakeColors.value,
+                placeOnGround = _robloxPlaceOnGround.value,
+                maxTriangles = _robloxMaxTriangles.value.toIntOrNull() ?: 20000,
+                targetSize = _robloxTargetSize.value.toFloatOrNull()
+            )
+
+            val result = engine.executeScript(
+                code = _currentCode.value,
+                robloxPrep = robloxOptions
+            )
             _executionResult.value = result
             _isExecuting.value = false
         }
@@ -146,19 +236,28 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     fun loadScript(script: ScriptEntity) {
         _currentTitle.value = script.title
         _currentCode.value = script.code
+        _showLibraryPanel.value = false
         executeCurrentScript()
     }
 
-    fun saveCurrentScript() {
+    fun saveCurrentScript(name: String? = null) {
         viewModelScope.launch {
+            val label = name?.trim()?.ifEmpty { null } ?: _currentTitle.value
             val script = ScriptEntity(
-                title = _currentTitle.value,
+                title = label,
                 code = _currentCode.value,
                 lastVertexCount = _executionResult.value?.vertexCount ?: 0,
                 lastFaceCount = _executionResult.value?.faceCount ?: 0
             )
             scriptDao.insertScript(script)
-            Toast.makeText(getApplication(), "Script saved to Library", Toast.LENGTH_SHORT).show()
+            Toast.makeText(getApplication(), "Script '$label' saved to Library", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun deleteScript(script: ScriptEntity) {
+        viewModelScope.launch {
+            scriptDao.deleteScript(script)
+            Toast.makeText(getApplication(), "Script deleted", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -193,6 +292,17 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
                 Toast.makeText(getApplication(), "AI error: ${error.message}", Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    fun generateRobloxLuauSnippet(): String {
+        return """
+-- Roblox Studio Command Bar Snippet
+local InsertService = game:GetService("InsertService")
+local Workspace = game:GetService("Workspace")
+
+-- BPy Model Lab: ${_currentTitle.value}
+print("Importing ${_currentTitle.value} generated via BPy Model Lab...")
+        """.trimIndent()
     }
 
     fun shareModelFile(context: Context, format: String) {
