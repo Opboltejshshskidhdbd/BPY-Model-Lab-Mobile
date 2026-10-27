@@ -40,7 +40,7 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     val savedScripts: StateFlow<List<ScriptEntity>> = scriptDao.getAllScripts()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val _currentTitle = MutableStateFlow("Blender Reference Cube")
+    private val _currentTitle = MutableStateFlow(BpyTemplates.list[0].title)
     val currentTitle: StateFlow<String> = _currentTitle.asStateFlow()
 
     private val _currentCode = MutableStateFlow(BpyTemplates.list[0].code)
@@ -48,6 +48,12 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _viewMode = MutableStateFlow(ViewMode.SPLIT)
     val viewMode: StateFlow<ViewMode> = _viewMode.asStateFlow()
+
+    private val _remoteServerUrl = MutableStateFlow("")
+    val remoteServerUrl: StateFlow<String> = _remoteServerUrl.asStateFlow()
+
+    private val _showBridgeDialog = MutableStateFlow(false)
+    val showBridgeDialog: StateFlow<Boolean> = _showBridgeDialog.asStateFlow()
 
     private val _isExecuting = MutableStateFlow(false)
     val isExecuting: StateFlow<Boolean> = _isExecuting.asStateFlow()
@@ -202,6 +208,14 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         _showLibraryPanel.value = show
     }
 
+    fun setShowBridgeDialog(show: Boolean) {
+        _showBridgeDialog.value = show
+    }
+
+    fun setRemoteServerUrl(url: String) {
+        _remoteServerUrl.value = url.trim()
+    }
+
     fun setEnableHighThinking(enabled: Boolean) {
         _enableHighThinking.value = enabled
     }
@@ -219,6 +233,7 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
 
             val result = engine.executeScript(
                 code = _currentCode.value,
+                remoteServerUrl = _remoteServerUrl.value.ifBlank { null },
                 robloxPrep = robloxOptions
             )
             _executionResult.value = result

@@ -11,6 +11,49 @@ data class BpyTemplate(
 object BpyTemplates {
     val list: List<BpyTemplate> = listOf(
         BpyTemplate(
+            id = "soda_bottle",
+            title = "Classic Soda Bottle",
+            category = "Roblox Props",
+            description = "Authentic glass soda bottle with heel, body, label band, curved shoulder, neck, and crown cap.",
+            code = """
+import bpy
+import math
+
+# ====================================
+# PROCEDURAL SODA BOTTLE (BLENDER 5.3)
+# ====================================
+
+# 1. Base / Bottom Heel
+bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=0.38, depth=0.30, location=(0, 0, 0.15))
+mat_glass = bpy.data.materials.new("EmeraldGlass")
+mat_glass.diffuse_color = (0.10, 0.65, 0.42, 1.0)
+
+# 2. Main Bottle Body
+bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=0.40, depth=1.30, location=(0, 0, 0.95))
+
+# 3. Label Band
+bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=0.41, depth=0.70, location=(0, 0, 0.95))
+mat_label = bpy.data.materials.new("SodaLabel")
+mat_label.diffuse_color = (0.92, 0.15, 0.15, 1.0)
+
+# 4. Shoulder Conical Transition
+bpy.ops.mesh.primitive_cone_add(vertices=24, radius1=0.40, radius2=0.15, depth=0.60, location=(0, 0, 1.90))
+
+# 5. Slender Neck
+bpy.ops.mesh.primitive_cylinder_add(vertices=20, radius=0.15, depth=0.60, location=(0, 0, 2.50))
+
+# 6. Crown Lip Ring
+bpy.ops.mesh.primitive_torus_add(major_radius=0.16, minor_radius=0.03, location=(0, 0, 2.78))
+
+# 7. Crown Metal Cap
+bpy.ops.mesh.primitive_cylinder_add(vertices=20, radius=0.17, depth=0.14, location=(0, 0, 2.87))
+mat_cap = bpy.data.materials.new("CrownCap")
+mat_cap.diffuse_color = (0.95, 0.85, 0.15, 1.0)
+
+print("Classic Soda Bottle generated standing upright on ground (Z=0).")
+            """.trimIndent()
+        ),
+        BpyTemplate(
             id = "default_cube",
             title = "Blender Reference Cube",
             category = "Basics",
@@ -89,9 +132,9 @@ mat_bark = bpy.data.materials.new("Bark")
 mat_bark.diffuse_color = (0.35, 0.18, 0.08, 1.0)
 
 # Foliage Tiers
-bpy.ops.mesh.primitive_cone_add(vertices=8, radius1=1.4, depth=1.3, location=(0, 0, 1.8))
-bpy.ops.mesh.primitive_cone_add(vertices=8, radius1=1.1, depth=1.2, location=(0, 0, 2.7))
-bpy.ops.mesh.primitive_cone_add(vertices=8, radius1=0.75, depth=1.1, location=(0, 0, 3.5))
+bpy.ops.mesh.primitive_cone_add(vertices=8, radius1=1.4, radius2=0.0, depth=1.3, location=(0, 0, 1.8))
+bpy.ops.mesh.primitive_cone_add(vertices=8, radius1=1.1, radius2=0.0, depth=1.2, location=(0, 0, 2.7))
+bpy.ops.mesh.primitive_cone_add(vertices=8, radius1=0.75, radius2=0.0, depth=1.1, location=(0, 0, 3.5))
 
 mat_leaves = bpy.data.materials.new("Leaves")
 mat_leaves.diffuse_color = (0.12, 0.65, 0.28, 1.0)
@@ -170,7 +213,7 @@ print("Neon ring stand ready.")
         BpyTemplate(
             id = "roblox_sword",
             title = "Roblox Fantasy Sword",
-            category = "Roblox",
+            category = "Roblox Props",
             description = "Game-ready low-poly fantasy blade with crossguard, grip, and diamond pommel.",
             code = """
 import bpy
@@ -205,7 +248,7 @@ import math
 bpy.ops.mesh.primitive_cylinder_add(radius=2.2, depth=7.0, vertices=24, location=(0, 0, 3.5))
 
 # Conical Roof
-bpy.ops.mesh.primitive_cone_add(radius1=2.8, depth=3.0, vertices=24, location=(0, 0, 8.5))
+bpy.ops.mesh.primitive_cone_add(radius1=2.8, radius2=0.0, depth=3.0, vertices=24, location=(0, 0, 8.5))
 
 # Spiral Stairs
 for i in range(10):
