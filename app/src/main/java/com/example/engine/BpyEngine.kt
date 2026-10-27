@@ -40,7 +40,8 @@ class BpyEngine {
         var scale: Vector3 = Vector3(1f, 1f, 1f),
         var materialColor: ColorRGBA = ColorRGBA(0.85f, 0.45f, 0.15f, 1.0f),
         var isWireframe: Boolean = false,
-        var isSubsurf: Boolean = false
+        var isSubsurf: Boolean = false,
+        var isSmooth: Boolean = false
     )
 
     data class RobloxPrepOptions(
@@ -134,6 +135,23 @@ class BpyEngine {
                 // Transform modifications on active_object
                 if (rawLine.contains(".location") || rawLine.contains(".scale") || rawLine.contains(".rotation_euler")) {
                     applyTransformToActive(rawLine, activeObject, variables)
+                }
+
+                // Smooth / Flat shading (bpy.ops.object.shade_smooth / shade_flat or use_smooth)
+                if (rawLine.contains("shade_smooth") || rawLine.contains("use_smooth = True") || rawLine.contains("use_smooth=True")) {
+                    if (activeObject != null) {
+                        activeObject.isSmooth = true
+                    } else if (objects.isNotEmpty()) {
+                        objects.forEach { it.isSmooth = true }
+                    }
+                    logs.add("bpy.ops.object.shade_smooth() -> Applied smooth shading")
+                } else if (rawLine.contains("shade_flat") || rawLine.contains("use_smooth = False") || rawLine.contains("use_smooth=False")) {
+                    if (activeObject != null) {
+                        activeObject.isSmooth = false
+                    } else if (objects.isNotEmpty()) {
+                        objects.forEach { it.isSmooth = false }
+                    }
+                    logs.add("bpy.ops.object.shade_flat() -> Applied flat shading")
                 }
 
                 // Material color assignment
@@ -358,6 +376,12 @@ class BpyEngine {
 
             if (line.contains(".location") || line.contains(".scale") || line.contains(".rotation_euler")) {
                 applyTransformToActive(line, activeInLoop, variables)
+            }
+
+            if (line.contains("shade_smooth") || line.contains("use_smooth = True") || line.contains("use_smooth=True")) {
+                activeInLoop?.isSmooth = true
+            } else if (line.contains("shade_flat") || line.contains("use_smooth = False") || line.contains("use_smooth=False")) {
+                activeInLoop?.isSmooth = false
             }
 
             if (line.contains("diffuse_color") || line.contains("base_color")) {
@@ -805,7 +829,7 @@ class BpyEngine {
                 val p = JSONArray()
                 p.put(world.x) // Three.js X
                 p.put(world.z) // Three.js Y (Blender Z is UP!)
-                p.put(world.y) // Three.js Z (Blender Y is depth)
+                p.put(-world.y) // Three.js Z (preserving right-handedness & outward face normals)
                 vArr.put(p)
             }
             o.put("vertices", vArr)
@@ -823,6 +847,7 @@ class BpyEngine {
             col.put(obj.materialColor.g)
             col.put(obj.materialColor.b)
             o.put("color", col)
+            o.put("isSmooth", obj.isSmooth)
             arr.put(o)
         }
 
@@ -1296,8 +1321,9 @@ class BpyEngine {
                 faces.add(topCap)
 
                 val color = extractColor(code, emptyMap()) ?: defaultColor
+                val isSmoothMesh = code.contains("shade_smooth") || code.contains("use_smooth = True") || code.contains("use_smooth=True")
                 logs.add("Revolved parametric profile mesh generated (${verts.size} vertices, ${faces.size} faces)")
-                return MeshObject(name = "Parametric_Model", vertices = verts, faces = faces, materialColor = color)
+                return MeshObject(name = "Parametric_Model", vertices = verts, faces = faces, materialColor = color, isSmooth = isSmoothMesh)
             }
         }
         return null

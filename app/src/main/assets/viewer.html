@@ -82,7 +82,8 @@
       camera.position.set(6, 4.5, 6);
 
       try {
-        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
+        renderer.setClearColor(0x0B1019, 1.0);
       } catch (e) {
         document.getElementById('stats-text').innerText = "WebGL Error: " + e.message;
         return;
@@ -114,9 +115,11 @@
       fillLight.position.set(-6, 5, -5);
       scene.add(fillLight);
 
-      // Stud/Meter Grid Ground
+      // Stud/Meter Grid Ground (offset slightly below origin to prevent z-fighting with models)
       gridHelper = new THREE.GridHelper(14, 28, 0xF57921, 0x223249);
-      gridHelper.position.y = 0;
+      gridHelper.position.y = -0.005;
+      gridHelper.material.depthWrite = true;
+      gridHelper.renderOrder = -1;
       scene.add(gridHelper);
 
       // Roblox scale reference figure
@@ -208,11 +211,18 @@
             geom.computeVertexNormals();
 
             const col = obj.color || [0.96, 0.47, 0.13];
+            const isSmooth = obj.isSmooth === true;
             const mat = new THREE.MeshStandardMaterial({
               color: new THREE.Color(col[0], col[1], col[2]),
-              metalness: obj.metallic !== undefined ? obj.metallic : 0.25,
-              roughness: obj.roughness !== undefined ? obj.roughness : 0.45,
-              wireframe: isWireframeMode
+              metalness: obj.metallic !== undefined ? obj.metallic : 0.12,
+              roughness: obj.roughness !== undefined ? obj.roughness : 0.42,
+              wireframe: isWireframeMode,
+              flatShading: !isSmooth,
+              side: THREE.DoubleSide,
+              depthWrite: true,
+              depthTest: true,
+              transparent: false,
+              opacity: 1.0
             });
 
             const mesh = new THREE.Mesh(geom, mat);
@@ -266,8 +276,15 @@
                   totalFaces += pos.count / 3;
                 }
               }
-              if (isWireframeMode && child.material) {
-                child.material.wireframe = true;
+              if (child.material) {
+                child.material.transparent = false;
+                child.material.opacity = 1.0;
+                child.material.depthWrite = true;
+                child.material.depthTest = true;
+                child.material.side = THREE.DoubleSide;
+                if (isWireframeMode) {
+                  child.material.wireframe = true;
+                }
               }
             }
           });
@@ -301,7 +318,7 @@
       const center = box.getCenter(new THREE.Vector3());
       const size = box.getSize(new THREE.Vector3());
 
-      gridHelper.position.y = box.min.y;
+      gridHelper.position.y = box.min.y - 0.005;
 
       const radius = Math.max(size.length() * 0.5, 0.2);
       const fov = camera.fov * (Math.PI / 180);
