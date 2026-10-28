@@ -68,15 +68,21 @@ jobs:
             echo "my-upload-key.jks already exists, skipping."
           fi
 
+      - name: Download Blender Native Bundle
+        run: |
+          BUNDLE_URL="${{ secrets.BLENDER_BUNDLE_URL }}"
+          if [ -n "$BUNDLE_URL" ]; then
+            echo "Downloading Blender engine bundle from secret URL..."
+            curl -L -o engine-bundle.zip "$BUNDLE_URL"
+            unzip -q engine-bundle.zip -d engine_bundle
+            echo "Engine bundle unpacked:"
+            ls -la engine_bundle
+          else
+            echo "BLENDER_BUNDLE_URL not set, building fallback preview APK."
+          fi
+
       - name: Build Debug APK
         run: ./gradlew assembleDebug --stacktrace
-
-      - name: Build Release APK
-        env:
-          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-          STORE_PASSWORD: android
-          KEY_PASSWORD: android
-        run: ./gradlew assembleRelease --stacktrace
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
@@ -84,12 +90,4 @@ jobs:
         with:
           name: BPy-Model-Lab-Debug-APK
           path: app/build/outputs/apk/debug/*.apk
-          retention-days: 14
-
-      - name: Upload Release APK
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: BPy-Model-Lab-Release-APK
-          path: app/build/outputs/apk/release/*.apk
           retention-days: 14

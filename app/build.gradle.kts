@@ -20,6 +20,9 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    ndk {
+      abiFilters += "arm64-v8a"
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -64,6 +67,24 @@ android {
     buildConfig = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
+  sourceSets {
+    named("main") {
+      val bundleDir = file("${rootDir}/engine_bundle")
+      if (bundleDir.exists()) {
+        jniLibs.srcDir("${rootDir}/engine_bundle/lib")
+        assets.srcDir("${rootDir}/engine_bundle/assets")
+        java.srcDir("${rootDir}/engine_bundle/java")
+      }
+    }
+  }
+  packaging {
+    jniLibs {
+      useLegacyPackaging = true
+    }
+  }
+  androidResources {
+    noCompress += "zip"
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true

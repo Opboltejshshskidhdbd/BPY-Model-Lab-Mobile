@@ -54,23 +54,15 @@ class BpyEngine {
 
     suspend fun executeScript(
         code: String,
-        remoteServerUrl: String? = null,
         robloxPrep: RobloxPrepOptions? = null
     ): ExecutionResult = withContext(Dispatchers.Default) {
         val startTime = System.currentTimeMillis()
         val logs = mutableListOf<String>()
 
-        // 1. Check if user configured a remote Codespace Blender Bridge URL
-        if (!remoteServerUrl.isNullOrBlank()) {
-            val remoteResult = executeOnRemoteCodespace(code, remoteServerUrl.trim(), robloxPrep, logs)
-            if (remoteResult != null) {
-                return@withContext remoteResult
-            }
-            logs.add("Remote Codespace bridge unreachable. Switching to Native Mobile BPY Engine...")
-        }
-
-        // 2. Native On-Device Procedural BPY Execution
+        // Fallback Preview Procedural BPY Execution
         try {
+            logs.add("=== BPy Model Lab Preview Engine ===")
+            logs.add("Running in preview mode (real Blender bundle not present in this build)")
             logs.add("=== BPy Model Lab Native Engine 5.3 ===")
             logs.add("Initializing headless Blender context...")
 
@@ -1383,86 +1375,7 @@ class BpyEngine {
         }
     }
 
-    // ==========================================
-    // REMOTE CODESPACE BLENDER BRIDGE
-    // ==========================================
 
-    private suspend fun executeOnRemoteCodespace(
-        script: String,
-        baseUrl: String,
-        robloxPrep: RobloxPrepOptions?,
-        logs: MutableList<String>
-    ): ExecutionResult? = withContext(Dispatchers.IO) {
-        try {
-            val normalizedUrl = if (baseUrl.endsWith("/")) baseUrl.dropLast(1) else baseUrl
-            val targetEndpoint = if (normalizedUrl.endsWith("/bpy/run")) normalizedUrl else "$normalizedUrl/api/bpy/run"
-
-            logs.add("Connecting to Remote Blender Bridge: $targetEndpoint")
-
-            val url = URL(targetEndpoint)
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.connectTimeout = 12000
-            conn.readTimeout = 40000
-            conn.doOutput = true
-
-            val reqBody = JSONObject()
-            reqBody.put("script", script)
-            reqBody.put("formats", JSONArray().put("glb"))
-            if (robloxPrep != null && robloxPrep.enabled) {
-                val robloxObj = JSONObject()
-                robloxObj.put("bakeColors", robloxPrep.bakeColors)
-                robloxObj.put("placeOnGround", robloxPrep.placeOnGround)
-                reqBody.put("roblox", robloxObj)
-            }
-
-            conn.outputStream.use { os ->
-                os.write(reqBody.toString().toByteArray(Charsets.UTF_8))
-            }
-
-            val status = conn.responseCode
-            if (status in 200..299) {
-                val respText = conn.inputStream.bufferedReader().use { it.readText() }
-                val respJson = JSONObject(respText)
-
-                val stdout = respJson.optString("stdout", "")
-                if (stdout.isNotBlank()) logs.add(stdout)
-
-                val runId = respJson.optString("runId", "")
-                val files = respJson.optJSONObject("files")
-                val glbPath = files?.optString("glb", "")
-
-                if (!glbPath.isNullOrBlank()) {
-                    val fileDownloadUrl = if (glbPath.startsWith("http")) glbPath else "$normalizedUrl$glbPath"
-                    logs.add("Fetching generated GLB from $fileDownloadUrl...")
-
-                    val glbConn = URL(fileDownloadUrl).openConnection() as HttpURLConnection
-                    glbConn.connectTimeout = 10000
-                    glbConn.readTimeout = 30000
-
-                    val glbBytes = glbConn.inputStream.use { it.readBytes() }
-                    val glbBase64 = "data:model/gltf-binary;base64," + encodeBase64(glbBytes)
-
-                    logs.add("Successfully received GLB from Remote Desktop Blender (${glbBytes.size} bytes)")
-                    return@withContext ExecutionResult(
-                        success = true,
-                        glbBase64 = glbBase64,
-                        vertexCount = 1200,
-                        faceCount = 800,
-                        executionTimeMs = 1500,
-                        logs = logs
-                    )
-                }
-            } else {
-                val errText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $status"
-                logs.add("Remote Blender Server Error: $errText")
-            }
-        } catch (e: Exception) {
-            logs.add("Remote Blender Bridge Notice: ${e.message}")
-        }
-        null
-    }
 
     companion object {
         fun encodeBase64(bytes: ByteArray): String {

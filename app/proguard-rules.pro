@@ -19,3 +19,10 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Preserve Blender headless engine bundle classes and native methods
+-keep class org.blender.blender.** { *; }
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+

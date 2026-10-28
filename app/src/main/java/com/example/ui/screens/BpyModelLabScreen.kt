@@ -70,8 +70,9 @@ fun BpyModelLabScreen(
     val showExportDialog by viewModel.showExportDialog.collectAsState()
     val showRobloxPanel by viewModel.showRobloxPanel.collectAsState()
     val showLibraryPanel by viewModel.showLibraryPanel.collectAsState()
-    val showBridgeDialog by viewModel.showBridgeDialog.collectAsState()
-    val remoteServerUrl by viewModel.remoteServerUrl.collectAsState()
+    val isNativeAvailable = viewModel.isNativeAvailable
+    val executionStatus by viewModel.executionStatus.collectAsState()
+    val canFallbackToPreview by viewModel.canFallbackToPreview.collectAsState()
 
     Scaffold(
         modifier = modifier.fillMaxSize().background(ObsidianDark),
@@ -104,22 +105,23 @@ fun BpyModelLabScreen(
                                 Text(
                                     "BPy Model Lab",
                                     color = TextPrimary,
-                                    fontSize = 16.sp,
+                                    fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     fontFamily = SpaceGroteskFontFamily
                                 )
-                                Spacer(modifier = Modifier.width(5.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Surface(
-                                    color = SlateCardBorder,
-                                    shape = RoundedCornerShape(4.dp)
+                                    color = if (isNativeAvailable) NeonCyan.copy(alpha = 0.2f) else BlenderOrange.copy(alpha = 0.2f),
+                                    shape = RoundedCornerShape(4.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, if (isNativeAvailable) NeonCyan else BlenderOrange)
                                 ) {
                                     Text(
-                                        "5.3",
-                                        color = NeonCyan,
-                                        fontSize = 10.sp,
+                                        text = if (isNativeAvailable) "REAL BLENDER 5.3" else "PREVIEW MODE",
+                                        color = if (isNativeAvailable) NeonCyan else BlenderOrange,
+                                        fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold,
                                         fontFamily = RobotoMonoFontFamily,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                                     )
                                 }
                             }
@@ -155,18 +157,6 @@ fun BpyModelLabScreen(
                             },
                             contentDescription = "Switch View Mode",
                             tint = NeonCyan
-                        )
-                    }
-
-                    // Codespace Remote Bridge
-                    IconButton(
-                        onClick = { viewModel.setShowBridgeDialog(true) },
-                        modifier = Modifier.testTag("codespace_bridge_button")
-                    ) {
-                        Icon(
-                            imageVector = if (remoteServerUrl.isNotBlank()) Icons.Default.CloudSync else Icons.Default.CloudQueue,
-                            contentDescription = "Codespace Bridge",
-                            tint = if (remoteServerUrl.isNotBlank()) NeonCyan else TextSecondary
                         )
                     }
 
@@ -242,7 +232,7 @@ fun BpyModelLabScreen(
                 },
                 text = {
                     Text(
-                        if (isExecuting) "Executing..." else "Run Script",
+                        if (isExecuting) executionStatus else "Run Script",
                         fontWeight = FontWeight.Bold,
                         fontFamily = SpaceGroteskFontFamily
                     )
@@ -377,6 +367,11 @@ fun BpyModelLabScreen(
     if (showLogsDrawer) {
         LogsBottomSheet(
             result = executionResult,
+            canFallbackToPreview = canFallbackToPreview,
+            onRunPreview = {
+                viewModel.executePreviewMode()
+                viewModel.setShowLogsDrawer(false)
+            },
             onDismiss = { viewModel.setShowLogsDrawer(false) }
         )
     }
@@ -386,17 +381,6 @@ fun BpyModelLabScreen(
             result = executionResult,
             onShare = { format -> viewModel.shareModelFile(context, format) },
             onDismiss = { viewModel.setShowExportDialog(false) }
-        )
-    }
-
-    if (showBridgeDialog) {
-        CodespaceBridgeDialog(
-            currentUrl = remoteServerUrl,
-            onSaveUrl = { url ->
-                viewModel.setRemoteServerUrl(url)
-                viewModel.executeCurrentScript()
-            },
-            onDismiss = { viewModel.setShowBridgeDialog(false) }
         )
     }
 }
@@ -1062,6 +1046,8 @@ fun AiAssistantSheet(
 @Composable
 fun LogsBottomSheet(
     result: com.example.data.model.ExecutionResult?,
+    canFallbackToPreview: Boolean = false,
+    onRunPreview: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
@@ -1097,12 +1083,13 @@ fun LogsBottomSheet(
                 LazyColumn(modifier = Modifier.padding(12.dp)) {
                     val logs = result?.logs ?: listOf("No execution logs recorded yet.")
                     items(logs) { log ->
-                        val isErr = log.startsWith("ERROR")
+                        val isErr = log.startsWith("ERROR") || log.contains("Error") || log.contains("Exception")
                         val isStdout = log.startsWith("[stdout]")
+                        val isStderr = log.startsWith("[stderr]")
                         Text(
                             log,
                             color = when {
-                                isErr -> ErrorRed
+                                isErr || isStderr -> ErrorRed
                                 isStdout -> NeonCyan
                                 else -> TextSecondary
                             },
@@ -1111,6 +1098,21 @@ fun LogsBottomSheet(
                             lineHeight = 16.sp
                         )
                     }
+                }
+            }
+
+            if (canFallbackToPreview) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Button(
+                    onClick = onRunPreview,
+                    colors = ButtonDefaults.buttonColors(containerColor = BlenderOrange),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("run_preview_mode_button")
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Run in Preview Mode (Approximate)", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1196,108 +1198,6 @@ fun ExportDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondary)
-            }
-        }
-    )
-}
-
-@Composable
-fun CodespaceBridgeDialog(
-    currentUrl: String,
-    onSaveUrl: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var urlText by remember { mutableStateOf(currentUrl) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = SlateCard,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.CloudSync, contentDescription = null, tint = NeonCyan)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    "Blender Codespace Bridge",
-                    color = TextPrimary,
-                    fontFamily = SpaceGroteskFontFamily,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    "Connect this mobile app to your GitHub Codespace or desktop Blender server for 100% full bpy execution, complex animations, and GLB exports:",
-                    color = TextSecondary,
-                    fontSize = 13.sp
-                )
-
-                Surface(
-                    color = EditorBackground,
-                    shape = RoundedCornerShape(8.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, SlateCardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
-                        Text("CODESPACE / SERVER URL", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = SpaceGroteskFontFamily)
-                        Spacer(modifier = Modifier.height(4.dp))
-                        BasicTextField(
-                            value = urlText,
-                            onValueChange = { urlText = it },
-                            textStyle = TextStyle(
-                                color = TextPrimary,
-                                fontFamily = RobotoMonoFontFamily,
-                                fontSize = 13.sp
-                            ),
-                            cursorBrush = SolidColor(NeonCyan),
-                            decorationBox = { innerTextField ->
-                                if (urlText.isEmpty()) {
-                                    Text("https://your-codespace-3000.app.github.dev", color = TextMuted, fontSize = 12.sp, fontFamily = RobotoMonoFontFamily)
-                                }
-                                innerTextField()
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("bridge_url_input")
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (urlText.isNotBlank()) "Engine: Remote Codespace" else "Engine: Native Mobile Engine (Offline)",
-                        color = if (urlText.isNotBlank()) NeonCyan else BlenderOrange,
-                        fontSize = 11.sp,
-                        fontFamily = RobotoMonoFontFamily,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (urlText.isNotBlank()) {
-                        TextButton(
-                            onClick = { urlText = "" },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text("Clear", color = ErrorRed, fontSize = 11.sp)
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onSaveUrl(urlText)
-                    onDismiss()
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = BlenderOrange)
-            ) {
-                Text("Save & Connect", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Cancel", color = TextSecondary)
             }

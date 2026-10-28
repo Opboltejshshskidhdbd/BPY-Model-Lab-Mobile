@@ -15,6 +15,7 @@ import com.example.data.model.ScriptEntity
 import com.example.engine.BpyEngine
 import com.example.engine.BpyTemplate
 import com.example.engine.BpyTemplates
+import com.example.engine.NativeBlenderEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +38,8 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     private val engine = BpyEngine()
     private val aiService = GeminiAiService()
 
+    val isNativeAvailable: Boolean = NativeBlenderEngine.isAvailable(application)
+
     val savedScripts: StateFlow<List<ScriptEntity>> = scriptDao.getAllScripts()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -49,14 +52,14 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     private val _viewMode = MutableStateFlow(ViewMode.SPLIT)
     val viewMode: StateFlow<ViewMode> = _viewMode.asStateFlow()
 
-    private val _remoteServerUrl = MutableStateFlow("")
-    val remoteServerUrl: StateFlow<String> = _remoteServerUrl.asStateFlow()
-
-    private val _showBridgeDialog = MutableStateFlow(false)
-    val showBridgeDialog: StateFlow<Boolean> = _showBridgeDialog.asStateFlow()
-
     private val _isExecuting = MutableStateFlow(false)
     val isExecuting: StateFlow<Boolean> = _isExecuting.asStateFlow()
+
+    private val _executionStatus = MutableStateFlow("Run Script")
+    val executionStatus: StateFlow<String> = _executionStatus.asStateFlow()
+
+    private val _canFallbackToPreview = MutableStateFlow(false)
+    val canFallbackToPreview: StateFlow<Boolean> = _canFallbackToPreview.asStateFlow()
 
     private val _executionResult = MutableStateFlow<ExecutionResult?>(null)
     val executionResult: StateFlow<ExecutionResult?> = _executionResult.asStateFlow()
@@ -208,21 +211,15 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         _showLibraryPanel.value = show
     }
 
-    fun setShowBridgeDialog(show: Boolean) {
-        _showBridgeDialog.value = show
-    }
-
-    fun setRemoteServerUrl(url: String) {
-        _remoteServerUrl.value = url.trim()
-    }
-
     fun setEnableHighThinking(enabled: Boolean) {
         _enableHighThinking.value = enabled
     }
 
-    fun executeCurrentScript() {
+    fun executeCurrentScript(forcePreview: Boolean = false) {
         viewModelScope.launch {
             _isExecuting.value = true
+            _canFallbackToPreview.value = false
+
             val robloxOptions = BpyEngine.RobloxPrepOptions(
                 enabled = _robloxPrepEnabled.value,
                 bakeColors = _robloxBakeColors.value,
@@ -231,14 +228,37 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
                 targetSize = _robloxTargetSize.value.toFloatOrNull()
             )
 
-            val result = engine.executeScript(
-                code = _currentCode.value,
-                remoteServerUrl = _remoteServerUrl.value.ifBlank { null },
-                robloxPrep = robloxOptions
-            )
-            _executionResult.value = result
+            val useNative = !forcePreview && NativeBlenderEngine.isAvailable(getApplication())
+
+            if (useNative) {
+                _executionStatus.value = "Running Blender..."
+                val result = NativeBlenderEngine.execute(
+                    context = getApplication(),
+                    script = _currentCode.value,
+                    onProgress = { progress ->
+                        _executionStatus.value = progress
+                    }
+                )
+                _executionResult.value = result
+                if (!result.success) {
+                    _canFallbackToPreview.value = true
+                }
+            } else {
+                _executionStatus.value = if (forcePreview) "Preview Mode..." else "Running Preview..."
+                val result = engine.executeScript(
+                    code = _currentCode.value,
+                    robloxPrep = robloxOptions
+                )
+                _executionResult.value = result
+            }
+
             _isExecuting.value = false
+            _executionStatus.value = "Run Script"
         }
+    }
+
+    fun executePreviewMode() {
+        executeCurrentScript(forcePreview = true)
     }
 
     fun loadTemplate(template: BpyTemplate) {

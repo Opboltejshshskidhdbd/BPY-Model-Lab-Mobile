@@ -18,3 +18,6 @@ local.properties
 debug.keystore
 *.jks
 *.keystore
+engine_bundle/
+engine-bundle.zip
+
