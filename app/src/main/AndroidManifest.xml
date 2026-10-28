@@ -35,11 +35,14 @@
         </activity>
         <activity
             android:name="org.blender.blender.EngineActivity"
-            android:process=":bpy_engine"
-            android:theme="@android:style/Theme.NoDisplay"
+            android:process=":engine"
+            android:exported="false"
+            android:launchMode="singleTask"
             android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:exported="false" />
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|screenLayout|density|navigation|uiMode">
+            <meta-data android:name="android.app.lib_name" android:value="blender" />
+        </activity>
 
         <provider
             android:name="androidx.core.content.FileProvider"

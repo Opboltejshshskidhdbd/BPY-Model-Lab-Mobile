@@ -235,6 +235,7 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
                 val result = NativeBlenderEngine.execute(
                     context = getApplication(),
                     script = _currentCode.value,
+                    robloxPrep = robloxOptions,
                     onProgress = { progress ->
                         _executionStatus.value = progress
                     }

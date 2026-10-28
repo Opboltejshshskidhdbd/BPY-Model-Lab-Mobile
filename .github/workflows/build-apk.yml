@@ -69,17 +69,15 @@ jobs:
           fi
 
       - name: Download Blender Native Bundle
+        env:
+          ENGINE_REPO: Opboltejshshskidhdbd/blender
+          ENGINE_TAG: engine-1
         run: |
-          BUNDLE_URL="${{ secrets.BLENDER_BUNDLE_URL }}"
-          if [ -n "$BUNDLE_URL" ]; then
-            echo "Downloading Blender engine bundle from secret URL..."
-            curl -L -o engine-bundle.zip "$BUNDLE_URL"
-            unzip -q engine-bundle.zip -d engine_bundle
-            echo "Engine bundle unpacked:"
-            ls -la engine_bundle
-          else
-            echo "BLENDER_BUNDLE_URL not set, building fallback preview APK."
-          fi
+          curl -fL -o engine-bundle.zip "https://github.com/$ENGINE_REPO/releases/download/$ENGINE_TAG/engine-bundle.zip"
+          mkdir -p engine_bundle
+          unzip -q engine-bundle.zip -d engine_bundle
+          ls -la engine_bundle
+          du -sh engine_bundle/*
 
       - name: Build Debug APK
         run: ./gradlew assembleDebug --stacktrace

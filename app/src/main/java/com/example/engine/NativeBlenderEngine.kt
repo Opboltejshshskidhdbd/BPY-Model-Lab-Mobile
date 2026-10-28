@@ -16,7 +16,7 @@ import java.io.File
 object NativeBlenderEngine {
 
     private const val ENGINE_ACTIVITY_CLASS = "org.blender.blender.EngineActivity"
-    private const val PROCESS_NAME_SUFFIX = ":bpy_engine"
+    private const val PROCESS_NAME_SUFFIX = ":engine"
 
     fun isAvailable(context: Context): Boolean {
         // 1. Must be arm64-v8a device
@@ -35,6 +35,7 @@ object NativeBlenderEngine {
     suspend fun execute(
         context: Context,
         script: String,
+        robloxPrep: BpyEngine.RobloxPrepOptions? = null,
         onProgress: (String) -> Unit = {}
     ): ExecutionResult = withContext(Dispatchers.IO) {
         val startTime = System.currentTimeMillis()
@@ -42,25 +43,28 @@ object NativeBlenderEngine {
 
         logs.add("=== Native Blender 5.3 On-Device Engine ===")
 
-        val workDir = File(context.filesDir, "bpy_run")
-        if (!workDir.exists()) {
-            workDir.mkdirs()
+        val engineDir = File(context.filesDir, "engine")
+        if (!engineDir.exists()) {
+            engineDir.mkdirs()
+        }
+
+        val outDir = File(engineDir, "out")
+        if (!outDir.exists()) {
+            outDir.mkdirs()
         }
 
         // 1. Clean previous run outputs
-        val resultFile = File(workDir, "result.json")
-        val glbFile = File(workDir, "model.glb")
-        val logFile = File(workDir, "engine.log")
+        val resultFile = File(outDir, "result.json")
+        val glbFile = File(outDir, "model.glb")
         resultFile.delete()
         glbFile.delete()
-        logFile.delete()
 
         // 2. Write user_script.py
-        val userScriptFile = File(workDir, "user_script.py")
+        val userScriptFile = File(engineDir, "user_script.py")
         userScriptFile.writeText(script)
 
-        // 3. Ensure engine_wrapper.py is copied from assets
-        val wrapperFile = File(workDir, "engine_wrapper.py")
+        // 3. Ensure engine_wrapper.py is copied from assets into engineDir
+        val wrapperFile = File(engineDir, "engine_wrapper.py")
         try {
             context.assets.open("engine_wrapper.py").use { input ->
                 wrapperFile.outputStream().use { output ->
@@ -78,7 +82,48 @@ object NativeBlenderEngine {
             )
         }
 
-        // 4. Check if first run (extracting runtime)
+        // 4. Write job.json next to engine_wrapper.py
+        try {
+            val jobJson = JSONObject().apply {
+                put("script_path", userScriptFile.absolutePath)
+                put("out_dir", outDir.absolutePath)
+                val robloxObj = JSONObject().apply {
+                    put("enabled", robloxPrep?.enabled ?: false)
+                    put("bakeColors", robloxPrep?.bakeColors ?: false)
+                    put("placeOnGround", robloxPrep?.placeOnGround ?: false)
+                    robloxPrep?.maxTriangles?.let { put("maxTriangles", it) }
+                    robloxPrep?.targetSize?.let { put("targetSize", it.toDouble()) }
+                }
+                put("roblox", robloxObj)
+            }
+            File(engineDir, "job.json").writeText(jobJson.toString())
+        } catch (e: Exception) {
+            val err = "Failed to write job.json: ${e.message}"
+            logs.add("ERROR: $err")
+            return@withContext ExecutionResult(
+                success = false,
+                executionTimeMs = System.currentTimeMillis() - startTime,
+                logs = logs,
+                errorMessage = err
+            )
+        }
+
+        // 5. Write blender_args.txt in context.filesDir
+        try {
+            val argsFile = File(context.filesDir, "blender_args.txt")
+            argsFile.writeText("-b --python ${wrapperFile.absolutePath}\n")
+        } catch (e: Exception) {
+            val err = "Failed to write blender_args.txt: ${e.message}"
+            logs.add("ERROR: $err")
+            return@withContext ExecutionResult(
+                success = false,
+                executionTimeMs = System.currentTimeMillis() - startTime,
+                logs = logs,
+                errorMessage = err
+            )
+        }
+
+        // 6. Check if first run (extracting runtime)
         val runtimeMarker = File(context.filesDir, "blender/5.3")
         val isFirstRun = !runtimeMarker.exists()
         val timeoutMs = if (isFirstRun) 300_000L else 90_000L
@@ -87,16 +132,13 @@ object NativeBlenderEngine {
             onProgress("First-time engine setup, please wait (extracting runtime)...")
             logs.add("First launch detected: unpacking blender_runtime.zip (~200MB), this may take up to 2-3 minutes...")
         } else {
-            onProgress("Running Blender...")
+            onProgress("Running Blender 5.3...")
             logs.add("Launching headless Blender 5.3...")
         }
 
-        // 5. Start EngineActivity
+        // 7. Start EngineActivity
         try {
             val intent = Intent().setClassName(context.packageName, ENGINE_ACTIVITY_CLASS).apply {
-                putExtra("SCRIPT_PATH", wrapperFile.absolutePath)
-                putExtra("WORK_DIR", workDir.absolutePath)
-                putExtra("OUTPUT_DIR", workDir.absolutePath)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
@@ -111,10 +153,9 @@ object NativeBlenderEngine {
             )
         }
 
-        // 6. Polling loop
+        // 8. Polling loop
         val pollIntervalMs = 500L
         var elapsed = 0L
-        var lastLogLine = ""
 
         while (elapsed < timeoutMs) {
             delay(pollIntervalMs)
@@ -125,22 +166,8 @@ object NativeBlenderEngine {
                 break
             }
 
-            // Check and stream engine.log updates
-            if (logFile.exists() && logFile.length() > 0) {
-                try {
-                    val currentLines = logFile.readLines()
-                    if (currentLines.isNotEmpty()) {
-                        val latest = currentLines.last().trim()
-                        if (latest.isNotEmpty() && latest != lastLogLine) {
-                            lastLogLine = latest
-                            onProgress(latest)
-                        }
-                    }
-                } catch (_: Exception) {}
-            }
-
-            // At 8 seconds: check if process died prematurely before creating log or result
-            if (elapsed >= 8000L && !logFile.exists()) {
+            // At 8 seconds: check if process died prematurely before creating result
+            if (elapsed >= 8000L) {
                 val isAlive = isEngineProcessAlive(context)
                 if (!isAlive && !resultFile.exists()) {
                     logs.add("ERROR: Engine process died prematurely during initialization.")
@@ -166,12 +193,6 @@ object NativeBlenderEngine {
             val timeoutSec = timeoutMs / 1000
             val timeoutErr = "Blender execution timed out after ${timeoutSec}s."
             logs.add("ERROR: $timeoutErr")
-            if (logFile.exists()) {
-                try {
-                    logs.add("--- Engine Log Dump ---")
-                    logs.addAll(logFile.readLines())
-                } catch (_: Exception) {}
-            }
             return@withContext ExecutionResult(
                 success = false,
                 executionTimeMs = totalTimeMs,
@@ -180,37 +201,35 @@ object NativeBlenderEngine {
             )
         }
 
-        // Parse result.json
+        // 9. Parse result.json
         try {
             val jsonStr = resultFile.readText()
             val json = JSONObject(jsonStr)
-            val success = json.optBoolean("success", false)
+            val ok = json.optBoolean("ok", false)
             val error = json.optString("error", "").ifEmpty { null }
-            val stdout = json.optString("stdout", "")
-            val stderr = json.optString("stderr", "")
-            val vertexCount = json.optInt("vertex_count", 0)
-            val faceCount = json.optInt("face_count", 0)
-            val executionTimeMs = json.optLong("execution_time_ms", totalTimeMs)
-
-            if (stdout.isNotBlank()) {
-                stdout.lines().filter { it.isNotBlank() }.forEach { logs.add("[stdout] $it") }
+            val engineLogs = json.optJSONArray("logs")
+            if (engineLogs != null) {
+                for (i in 0 until engineLogs.length()) {
+                    logs.add(engineLogs.optString(i))
+                }
             }
-            if (stderr.isNotBlank()) {
-                stderr.lines().filter { it.isNotBlank() }.forEach { logs.add("[stderr] $it") }
-            }
+            val blenderVer = json.optString("blender", "")
+            val vertexCount = json.optInt("vertexCount", 0)
+            val faceCount = json.optInt("faceCount", 0)
+            val durationMs = json.optLong("durationMs", totalTimeMs)
 
-            if (!success || error != null) {
+            if (!ok || error != null) {
                 logs.add("ERROR: ${error ?: "Script execution failed."}")
                 return@withContext ExecutionResult(
                     success = false,
-                    executionTimeMs = executionTimeMs,
+                    executionTimeMs = durationMs,
                     logs = logs,
                     errorMessage = error ?: "Execution failed"
                 )
             }
 
             // Success: Read GLB file
-            val glbPath = json.optString("glb_path", glbFile.absolutePath)
+            val glbPath = json.optString("glb", glbFile.absolutePath)
             val finalGlbFile = File(glbPath)
             if (!finalGlbFile.exists() || finalGlbFile.length() == 0L) {
                 val err = "Exported GLB model file not found at ${finalGlbFile.name}."
@@ -219,7 +238,7 @@ object NativeBlenderEngine {
                     success = false,
                     vertexCount = vertexCount,
                     faceCount = faceCount,
-                    executionTimeMs = executionTimeMs,
+                    executionTimeMs = durationMs,
                     logs = logs,
                     errorMessage = err
                 )
@@ -228,14 +247,17 @@ object NativeBlenderEngine {
             val glbBytes = finalGlbFile.readBytes()
             val glbBase64 = "data:model/gltf-binary;base64," + Base64.encodeToString(glbBytes, Base64.NO_WRAP)
             logs.add("GLB binary loaded successfully (${glbBytes.size} bytes).")
-            logs.add("Vertices: $vertexCount | Faces: $faceCount | Time: ${executionTimeMs}ms")
+            logs.add("Vertices: $vertexCount | Faces: $faceCount | Time: ${durationMs}ms")
+            if (blenderVer.isNotEmpty()) {
+                logs.add("Blender Version: $blenderVer")
+            }
 
             return@withContext ExecutionResult(
                 success = true,
                 glbBase64 = glbBase64,
                 vertexCount = vertexCount,
                 faceCount = faceCount,
-                executionTimeMs = executionTimeMs,
+                executionTimeMs = durationMs,
                 logs = logs
             )
         } catch (e: Exception) {
