@@ -2,10 +2,19 @@
 # Run by headless Blender as:  blender -b --python engine_wrapper.py
 # Reads job.json next to this file, runs the user's script, post-processes the
 # scene, exports a GLB and ALWAYS writes result.json last (the app polls for it).
+#
+# v2: compatibility layer for scripts written for desktop Blender:
+#  - blend-relative paths ("//file.fbx") are redirected to the output folder
+#  - Cycles does not exist in this build: render.engine = 'CYCLES' becomes EEVEE and
+#    scene.cycles.* / bpy.ops.render.render lines are skipped
+#  - if the script stops with an error after building meshes, the GLB is still
+#    exported and the problem is reported as a warning at the top of the logs
+#  - extra files the script exported (FBX, OBJ, STL, ...) are listed in result.json
 
 import io
 import json
 import os
+import re
 import sys
 import time
 import traceback
@@ -62,6 +71,44 @@ def write_result(out_dir):
     with open(tmp, "w") as f:
         json.dump(RESULT, f)
     os.replace(tmp, final)
+
+
+def adapt_source(src, out_dir):
+    """Make desktop-Blender scripts run in this headless, Cycles-less build."""
+    notes = []
+    base = out_dir.replace("\\", "/")
+
+    # Blend-relative paths: a string that starts with // (no .blend file is open).
+    new = re.sub(r"([\"'])//(?!/)", lambda m: m.group(1) + base + "/", src)
+    if new != src:
+        notes.append("blend-relative '//' paths now point to the output folder")
+        src = new
+
+    # Cycles is not part of this build.
+    new = re.sub(r"(render\.engine\s*=\s*)([\"'])(CYCLES|BLENDER_EEVEE_NEXT)\2",
+                 r"\1\2BLENDER_EEVEE\2", src)
+    if new != src:
+        notes.append("render engine set to BLENDER_EEVEE (Cycles is not available)")
+        src = new
+
+    out_lines, skipped = [], 0
+    for line in src.split("\n"):
+        stripped = line.strip()
+        risky = (
+            re.search(r"\.cycles\b", line)
+            or re.search(r"addons\[[\"']cycles[\"']\]", line)
+            or re.search(r"bpy\.ops\.render\.", line)
+        )
+        if (risky and stripped and not stripped.startswith("#")
+                and not stripped.endswith(":") and not stripped.endswith(("(", "[", "{", ","))):
+            indent = line[: len(line) - len(line.lstrip())]
+            out_lines.append(indent + "pass  # [compat] skipped: " + stripped)
+            skipped += 1
+        else:
+            out_lines.append(line)
+    if skipped:
+        notes.append("%d Cycles/render line(s) skipped" % skipped)
+    return "\n".join(out_lines), notes
 
 
 def mesh_objects(bpy):
@@ -180,13 +227,16 @@ def main():
     job = json.load(open(os.path.join(HERE, "job.json")))
     out_dir = job.get("out_dir") or HERE
     os.makedirs(out_dir, exist_ok=True)
+    os.chdir(out_dir)
     for stale in ("result.json", "model.glb"):
         try:
             os.remove(os.path.join(out_dir, stale))
         except OSError:
             pass
+    before = set(os.listdir(out_dir))
 
     real_out, real_err = sys.stdout, sys.stderr
+    script_error = None
     try:
         import bpy
 
@@ -194,20 +244,25 @@ def main():
         bpy.ops.wm.read_factory_settings(use_empty=True)
 
         src = open(job["script_path"]).read()
+        src, notes = adapt_source(src, out_dir)
+        for n in notes:
+            log("[compat] " + n)
+
         sys.stdout = _Tee(real_out)
         sys.stderr = _Tee(real_err)
         try:
             exec(compile(src, "user_script.py", "exec"), {"__name__": "__main__"})
         except BaseException:
-            tb = traceback.format_exc()
-            RESULT["error"] = tb.replace(HERE, "")
-            log(tb)
-            raise
+            script_error = traceback.format_exc().replace(HERE, "")
+            log(script_error)
         finally:
             sys.stdout, sys.stderr = real_out, real_err
 
         objs = mesh_objects(bpy)
         if not objs:
+            if script_error:
+                RESULT["error"] = script_error
+                raise RuntimeError("The script failed before creating any mesh.")
             raise RuntimeError("The script finished but created no mesh objects.")
 
         fix_materials(bpy)
@@ -233,6 +288,12 @@ def main():
             faceCount=faces,
             triangleCount=tris,
         )
+        if script_error:
+            last = [l for l in script_error.strip().splitlines() if l.strip()][-1]
+            RESULT["partial"] = True
+            RESULT["scriptError"] = script_error
+            LOGS.insert(0, "WARNING: the script stopped with an error (%s). "
+                           "The model as it was at that moment was exported." % last[:200])
     except BaseException as ex:
         sys.stdout, sys.stderr = real_out, real_err
         RESULT["ok"] = False
@@ -240,6 +301,14 @@ def main():
             RESULT["error"] = "%s: %s\n%s" % (type(ex).__name__, ex, traceback.format_exc())
     finally:
         RESULT["durationMs"] = int((time.time() - t0) * 1000)
+        try:
+            extra = sorted(
+                f for f in os.listdir(out_dir)
+                if f not in before and f not in ("result.json", "result.json.tmp", "model.glb")
+            )
+            RESULT["extraFiles"] = extra
+        except Exception:
+            pass
         write_result(out_dir)
         try:
             sys.stdout.flush()
