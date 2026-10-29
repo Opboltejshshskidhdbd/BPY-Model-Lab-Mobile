@@ -206,7 +206,7 @@ object NativeBlenderEngine {
             val jsonStr = resultFile.readText()
             val json = JSONObject(jsonStr)
             val ok = json.optBoolean("ok", false)
-            val error = json.optString("error", "").ifEmpty { null }
+            val error = if (json.isNull("error")) null else json.optString("error", "").ifBlank { null }
             val engineLogs = json.optJSONArray("logs")
             if (engineLogs != null) {
                 for (i in 0 until engineLogs.length()) {
@@ -229,7 +229,7 @@ object NativeBlenderEngine {
             }
 
             // Success: Read GLB file
-            val glbPath = json.optString("glb", glbFile.absolutePath)
+            val glbPath = if (json.isNull("glb")) glbFile.absolutePath else json.optString("glb", glbFile.absolutePath)
             val finalGlbFile = File(glbPath)
             if (!finalGlbFile.exists() || finalGlbFile.length() == 0L) {
                 val err = "Exported GLB model file not found at ${finalGlbFile.name}."

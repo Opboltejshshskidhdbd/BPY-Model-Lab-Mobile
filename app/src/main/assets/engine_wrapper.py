@@ -1,104 +1,250 @@
-import sys, os, io, json, time, traceback
+# BPy Model Lab engine wrapper.
+# Run by headless Blender as:  blender -b --python engine_wrapper.py
+# Reads job.json next to this file, runs the user's script, post-processes the
+# scene, exports a GLB and ALWAYS writes result.json last (the app polls for it).
 
-t0 = time.time()
-work_dir = os.path.dirname(os.path.abspath(__file__))
-job_path = os.path.join(work_dir, "job.json")
-with open(job_path, "r") as f:
-    job = json.load(f)
+import io
+import json
+import os
+import sys
+import time
+import traceback
 
-script_path = job["script_path"]
-out_dir = job["out_dir"]
-roblox = job.get("roblox", {})
-os.makedirs(out_dir, exist_ok=True)
-glb_out = os.path.join(out_dir, "model.glb")
-result_out = os.path.join(out_dir, "result.json")
 
-logs = []
-error_str = None
-real_stdout = sys.stdout
-real_stderr = sys.stderr
-buf_out = io.StringIO()
-buf_err = io.StringIO()
+def _here():
+    try:
+        return os.path.dirname(os.path.abspath(__file__))
+    except NameError:
+        argv = sys.argv
+        if "--python" in argv:
+            return os.path.dirname(os.path.abspath(argv[argv.index("--python") + 1]))
+        raise
 
-try:
-    import bpy
-    bpy.ops.wm.read_factory_settings(use_empty=True)
 
-    sys.stdout = buf_out
-    sys.stderr = buf_err
-    globs = {"__file__": script_path, "__name__": "__main__"}
-    with open(script_path, "r") as f:
-        code = compile(f.read(), script_path, "exec")
-        exec(code, globs)
-    sys.stdout = real_stdout
-    sys.stderr = real_stderr
+HERE = _here()
+LOGS = []
+RESULT = {"ok": False, "error": None, "logs": LOGS}
 
-    # Optional Roblox prep
-    if roblox.get("enabled"):
+
+def log(msg):
+    for line in str(msg).splitlines() or [""]:
+        if len(LOGS) < 300:
+            LOGS.append(line[:500])
+
+
+class _Tee(io.TextIOBase):
+    """Collect everything the user's script prints, and still pass it through."""
+
+    def __init__(self, real):
+        self.real = real
+
+    def write(self, s):
         try:
-            bpy.ops.object.select_all(action='SELECT')
-            mesh_objs = [o for o in bpy.context.selected_objects if o.type == 'MESH']
-            if mesh_objs and roblox.get("placeOnGround"):
-                min_z = min((o.matrix_world @ v.co).z for o in mesh_objs for v in o.data.vertices) if mesh_objs else 0
-                for o in mesh_objs:
-                    o.location.z -= min_z
-            max_tri = roblox.get("maxTriangles")
-            if max_tri:
-                total_tri = sum(len(o.data.polygons) * 2 for o in mesh_objs)
-                if total_tri > max_tri:
-                    ratio = max_tri / float(total_tri)
-                    for o in mesh_objs:
-                        mod = o.modifiers.new("RobloxDecimate", 'DECIMATE')
-                        mod.ratio = max(0.05, min(1.0, ratio))
-                        bpy.context.view_layer.objects.active = o
-                        bpy.ops.object.modifier_apply(modifier=mod.name)
-        except Exception as e:
-            logs.append(f"[warn] roblox prep failed: {e}")
+            self.real.write(s)
+        except Exception:
+            pass
+        for line in s.splitlines():
+            if line.strip():
+                log(line)
+        return len(s)
 
-    # Export GLB
-    bpy.ops.export_scene.gltf(
-        filepath=glb_out,
-        export_format='GLB',
-        use_selection=False,
-        export_apply=True
-    )
+    def flush(self):
+        try:
+            self.real.flush()
+        except Exception:
+            pass
 
-    mesh_objs = [o for o in bpy.data.objects if o.type == 'MESH']
-    verts = sum(len(o.data.vertices) for o in mesh_objs)
-    faces = sum(len(o.data.polygons) for o in mesh_objs)
-    tris = sum(len(o.data.loop_triangles) if hasattr(o.data, "loop_triangles") else len(o.data.polygons) * 2 for o in mesh_objs)
-    obj_names = [o.name for o in bpy.data.objects]
 
-    ok = True
-except Exception as e:
-    sys.stdout = real_stdout
-    sys.stderr = real_stderr
-    error_str = traceback.format_exc()
-    ok = False
+def write_result(out_dir):
+    RESULT["logs"] = LOGS
+    tmp = os.path.join(out_dir, "result.json.tmp")
+    final = os.path.join(out_dir, "result.json")
+    with open(tmp, "w") as f:
+        json.dump(RESULT, f)
+    os.replace(tmp, final)
+
+
+def mesh_objects(bpy):
+    kinds = {"MESH", "CURVE", "SURFACE", "FONT", "META"}
+    return [o for o in bpy.context.scene.objects if o.type in kinds]
+
+
+def fix_materials(bpy):
+    """A material colour set only through diffuse_color is invisible to the glTF
+    exporter, which reads the Principled BSDF. Copy it across, and give objects
+    with no material a default colour so models never come out white."""
+    for mat in bpy.data.materials:
+        try:
+            dc = tuple(mat.diffuse_color)
+            if not mat.use_nodes:
+                mat.use_nodes = True
+            nt = mat.node_tree
+            bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+            if bsdf is None:
+                continue
+            sock = bsdf.inputs["Base Color"]
+            if sock.is_linked:
+                continue
+            cur = tuple(sock.default_value)
+            node_default = all(abs(cur[i] - 0.8) < 1e-3 for i in range(3))
+            dc_default = all(abs(dc[i] - 0.8) < 1e-3 for i in range(3))
+            if node_default and not dc_default:
+                sock.default_value = (dc[0], dc[1], dc[2], dc[3])
+        except Exception as ex:
+            log("material fix skipped for %s: %s" % (mat.name, ex))
+
+    default_mat = None
+    for obj in mesh_objects(bpy):
+        if obj.type == "MESH" and len(obj.data.materials) == 0:
+            if default_mat is None:
+                default_mat = bpy.data.materials.new("DefaultOrange")
+                default_mat.use_nodes = True
+                b = next(n for n in default_mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+                b.inputs["Base Color"].default_value = (0.96, 0.47, 0.13, 1.0)
+            obj.data.materials.append(default_mat)
+
+
+def world_bounds(bpy, objs):
+    from mathutils import Vector
+
+    deps = bpy.context.evaluated_depsgraph_get()
+    lo = Vector((1e18, 1e18, 1e18))
+    hi = Vector((-1e18, -1e18, -1e18))
+    found = False
+    for o in objs:
+        ev = o.evaluated_get(deps)
+        for corner in ev.bound_box:
+            w = ev.matrix_world @ Vector(corner)
+            for i in range(3):
+                lo[i] = min(lo[i], w[i])
+                hi[i] = max(hi[i], w[i])
+            found = True
+    return (lo, hi) if found else (None, None)
+
+
+def count_geometry(bpy, objs):
+    deps = bpy.context.evaluated_depsgraph_get()
     verts = faces = tris = 0
-    obj_names = []
+    for o in objs:
+        ev = o.evaluated_get(deps)
+        try:
+            me = ev.to_mesh()
+        except Exception:
+            continue
+        if me is None:
+            continue
+        me.calc_loop_triangles()
+        verts += len(me.vertices)
+        faces += len(me.polygons)
+        tris += len(me.loop_triangles)
+        ev.to_mesh_clear()
+    return verts, faces, tris
 
-for line in buf_out.getvalue().splitlines():
-    if line.strip(): logs.append(f"[stdout] {line}")
-for line in buf_err.getvalue().splitlines():
-    if line.strip(): logs.append(f"[stderr] {line}")
-if error_str:
-    logs.append(error_str)
 
-duration = int((time.time() - t0) * 1000)
-blender_ver = ".".join(str(x) for x in bpy.app.version) if "bpy" in sys.modules else "unknown"
+def roblox_prep(bpy, objs, opts):
+    roots = [o for o in objs if o.parent is None]
+    target = opts.get("targetSize")
+    if target:
+        lo, hi = world_bounds(bpy, objs)
+        if lo is not None:
+            biggest = max(hi[i] - lo[i] for i in range(3))
+            if biggest > 1e-9:
+                f = float(target) / biggest
+                for o in roots:
+                    o.scale = (o.scale[0] * f, o.scale[1] * f, o.scale[2] * f)
+                    o.location = (o.location[0] * f, o.location[1] * f, o.location[2] * f)
+                bpy.context.view_layer.update()
+                log("roblox prep: scaled by %.4f so the largest side is %s" % (f, target))
+    if opts.get("placeOnGround", True):
+        lo, hi = world_bounds(bpy, objs)
+        if lo is not None:
+            for o in roots:
+                o.location = (o.location[0], o.location[1], o.location[2] - lo[2])
+            bpy.context.view_layer.update()
+            log("roblox prep: placed on the ground")
+    max_tris = int(opts.get("maxTriangles") or 0)
+    if max_tris > 0:
+        _, _, tris = count_geometry(bpy, objs)
+        if tris > max_tris:
+            ratio = max(0.01, max_tris / float(tris))
+            for o in objs:
+                if o.type == "MESH":
+                    mod = o.modifiers.new("RobloxDecimate", "DECIMATE")
+                    mod.ratio = ratio
+            bpy.context.view_layer.update()
+            log("roblox prep: decimating %d -> about %d triangles (ratio %.3f)" % (tris, max_tris, ratio))
 
-result = {
-    "ok": ok,
-    "error": error_str,
-    "logs": logs,
-    "blender": blender_ver,
-    "glb": glb_out if ok and os.path.exists(glb_out) else None,
-    "objects": obj_names,
-    "vertexCount": verts,
-    "faceCount": faces,
-    "triangleCount": tris,
-    "durationMs": duration
-}
-with open(result_out, "w") as f:
-    json.dump(result, f, indent=2)
+
+def main():
+    t0 = time.time()
+    job = json.load(open(os.path.join(HERE, "job.json")))
+    out_dir = job.get("out_dir") or HERE
+    os.makedirs(out_dir, exist_ok=True)
+    for stale in ("result.json", "model.glb"):
+        try:
+            os.remove(os.path.join(out_dir, stale))
+        except OSError:
+            pass
+
+    real_out, real_err = sys.stdout, sys.stderr
+    try:
+        import bpy
+
+        RESULT["blender"] = bpy.app.version_string
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+
+        src = open(job["script_path"]).read()
+        sys.stdout = _Tee(real_out)
+        sys.stderr = _Tee(real_err)
+        try:
+            exec(compile(src, "user_script.py", "exec"), {"__name__": "__main__"})
+        except BaseException:
+            tb = traceback.format_exc()
+            RESULT["error"] = tb.replace(HERE, "")
+            log(tb)
+            raise
+        finally:
+            sys.stdout, sys.stderr = real_out, real_err
+
+        objs = mesh_objects(bpy)
+        if not objs:
+            raise RuntimeError("The script finished but created no mesh objects.")
+
+        fix_materials(bpy)
+        opts = job.get("roblox") or {}
+        if opts.get("enabled"):
+            roblox_prep(bpy, objs, opts)
+
+        glb = os.path.join(out_dir, "model.glb")
+        bpy.ops.export_scene.gltf(
+            filepath=glb,
+            export_format="GLB",
+            export_apply=True,
+            export_materials="EXPORT",
+            export_yup=True,
+            use_selection=False,
+        )
+        verts, faces, tris = count_geometry(bpy, objs)
+        RESULT.update(
+            ok=True,
+            glb=glb,
+            objects=len(objs),
+            vertexCount=verts,
+            faceCount=faces,
+            triangleCount=tris,
+        )
+    except BaseException as ex:
+        sys.stdout, sys.stderr = real_out, real_err
+        RESULT["ok"] = False
+        if not RESULT.get("error"):
+            RESULT["error"] = "%s: %s\n%s" % (type(ex).__name__, ex, traceback.format_exc())
+    finally:
+        RESULT["durationMs"] = int((time.time() - t0) * 1000)
+        write_result(out_dir)
+        try:
+            sys.stdout.flush()
+        except Exception:
+            pass
+
+
+main()
