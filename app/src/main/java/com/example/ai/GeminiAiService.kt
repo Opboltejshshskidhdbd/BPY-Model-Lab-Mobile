@@ -70,8 +70,11 @@ Hard rules:
    - Base at Z=0..0.3, Body at Z=0.3..1.6, Shoulder transition at Z=1.6..2.2, Neck at Z=2.2..2.8, Cap at Z=2.8..3.0.
 5. Materials & Colors:
    Create materials with `mat = bpy.data.materials.new(name)` and assign `mat.diffuse_color = (r, g, b, 1.0)`.
+   Create each material BEFORE the object it belongs to, and assign it right after creating that object with `bpy.context.active_object.data.materials.append(mat)`. A material that is not assigned to an object has no effect on the model.
    Assign distinct colors to distinct parts (e.g. Bottle glass cyan/green, Cap bright red or blue, Label white/gold).
 6. End with one short print() summary.
+
+This code runs in headless Blender 5.3 on a phone (no UI, no GPU, no Cycles). Rules for every script: (1) never set render.engine to CYCLES, never touch scene.cycles, never render or bake; (2) never use bpy.context.screen, areas, view3d or the gpu module; (3) do not use compositor nodes; (4) do not export files, the app exports the GLB itself; (5) create every material first, then assign it to its object with obj.data.materials.append(mat); (6) prefer bmesh or from_pydata over thousands of bpy.ops calls; (7) only import bpy, bmesh, mathutils, math and random.
         """.trimIndent()
 
         val fullPrompt = "$systemPrompt\n\nUser request: $userPrompt"

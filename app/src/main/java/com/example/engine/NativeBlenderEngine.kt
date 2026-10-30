@@ -126,7 +126,7 @@ object NativeBlenderEngine {
         // 6. Check if first run (extracting runtime)
         val runtimeMarker = File(context.filesDir, "blender/5.3")
         val isFirstRun = !runtimeMarker.exists()
-        val timeoutMs = if (isFirstRun) 300_000L else 90_000L
+        val timeoutMs = 600_000L
 
         if (isFirstRun) {
             onProgress("First-time engine setup, please wait (extracting runtime)...")

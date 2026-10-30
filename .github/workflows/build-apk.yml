@@ -71,7 +71,7 @@ jobs:
       - name: Download Blender Native Bundle
         env:
           ENGINE_REPO: Opboltejshshskidhdbd/blender
-          ENGINE_TAG: engine-1
+          ENGINE_TAG: engine-2
         run: |
           curl -fL -o engine-bundle.zip "https://github.com/$ENGINE_REPO/releases/download/$ENGINE_TAG/engine-bundle.zip"
           mkdir -p engine_bundle

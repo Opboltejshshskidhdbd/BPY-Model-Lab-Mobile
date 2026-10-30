@@ -16,6 +16,8 @@ import com.example.engine.BpyEngine
 import com.example.engine.BpyTemplate
 import com.example.engine.BpyTemplates
 import com.example.engine.NativeBlenderEngine
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +59,8 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _executionStatus = MutableStateFlow("Run Script")
     val executionStatus: StateFlow<String> = _executionStatus.asStateFlow()
+
+    private var scriptJob: Job? = null
 
     private val _canFallbackToPreview = MutableStateFlow(false)
     val canFallbackToPreview: StateFlow<Boolean> = _canFallbackToPreview.asStateFlow()
@@ -216,7 +220,7 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun executeCurrentScript(forcePreview: Boolean = false) {
-        viewModelScope.launch {
+        scriptJob = viewModelScope.launch {
             _isExecuting.value = true
             _canFallbackToPreview.value = false
 
@@ -253,9 +257,25 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
                 _executionResult.value = result
             }
 
-            _isExecuting.value = false
-            _executionStatus.value = "Run Script"
+            if (isActive) {
+                _isExecuting.value = false
+                _executionStatus.value = "Run Script"
+            }
         }
+    }
+
+    fun cancelExecution() {
+        val job = scriptJob ?: return
+        _executionStatus.value = "Cancelling..."
+        job.cancel()
+        scriptJob = null
+        _executionResult.value = ExecutionResult(
+            success = false,
+            logs = listOf("Cancelled by user."),
+            errorMessage = "Cancelled by user."
+        )
+        _isExecuting.value = false
+        _executionStatus.value = "Run Script"
     }
 
     fun executePreviewMode() {

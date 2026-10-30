@@ -116,11 +116,13 @@ fun BpyModelLabScreen(
                                     border = androidx.compose.foundation.BorderStroke(1.dp, if (isNativeAvailable) NeonCyan else BlenderOrange)
                                 ) {
                                     Text(
-                                        text = if (isNativeAvailable) "REAL BLENDER 5.3" else "PREVIEW MODE",
+                                        text = if (isNativeAvailable) "REAL 5.3" else "PREVIEW",
                                         color = if (isNativeAvailable) NeonCyan else BlenderOrange,
-                                        fontSize = 9.sp,
+                                        fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         fontFamily = RobotoMonoFontFamily,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                                     )
                                 }
@@ -215,32 +217,45 @@ fun BpyModelLabScreen(
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { viewModel.executeCurrentScript() },
-                containerColor = BlenderOrange,
-                contentColor = Color.White,
-                icon = {
-                    if (isExecuting) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(20.dp)
+            if (isExecuting) {
+                ExtendedFloatingActionButton(
+                    onClick = { viewModel.cancelExecution() },
+                    containerColor = Color.Red,
+                    contentColor = Color.White,
+                    icon = {
+                        Icon(Icons.Default.Stop, contentDescription = "Cancel")
+                    },
+                    text = {
+                        Text(
+                            executionStatus,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = SpaceGroteskFontFamily
                         )
-                    } else {
+                    },
+                    modifier = Modifier
+                        .padding(bottom = 8.dp)
+                        .testTag("cancel_script_button")
+                )
+            } else {
+                ExtendedFloatingActionButton(
+                    onClick = { viewModel.executeCurrentScript() },
+                    containerColor = BlenderOrange,
+                    contentColor = Color.White,
+                    icon = {
                         Icon(Icons.Default.PlayArrow, contentDescription = "Run Script")
-                    }
-                },
-                text = {
-                    Text(
-                        if (isExecuting) executionStatus else "Run Script",
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = SpaceGroteskFontFamily
-                    )
-                },
-                modifier = Modifier
-                    .padding(bottom = 8.dp)
-                    .testTag("run_script_button")
-            )
+                    },
+                    text = {
+                        Text(
+                            "Run Script",
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = SpaceGroteskFontFamily
+                        )
+                    },
+                    modifier = Modifier
+                        .padding(bottom = 8.dp)
+                        .testTag("run_script_button")
+                )
+            }
         }
     ) { innerPadding ->
         Column(
