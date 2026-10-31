@@ -11,7 +11,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -914,7 +913,20 @@ fun AiAssistantSheet(
     val isAiThinking by viewModel.isAiThinking.collectAsState()
     val thinkingLogs by viewModel.aiThinkingLogs.collectAsState()
     val enableHighThinking by viewModel.enableHighThinking.collectAsState()
+    val currentProvider by viewModel.currentAiProvider.collectAsState()
+    val apiKeyInput by viewModel.apiKeyInput.collectAsState()
     var promptText by remember { mutableStateOf("") }
+    val providers = listOf(
+        AiProvider.AUTO to "Auto-Detect",
+        AiProvider.GEMINI_FIREBASE to "Gemini (Firebase)",
+        AiProvider.GEMINI_DIRECT to "Gemini (Direct)",
+        AiProvider.OPENAI to "OpenAI",
+        AiProvider.ANTHROPIC to "Anthropic",
+        AiProvider.FREE_LLM_API to "FreeLLMApi"
+    )
+
+    var expanded by remember { mutableStateOf(false) }
+    var showApiKeySheet by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -931,7 +943,7 @@ fun AiAssistantSheet(
                 Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = BlenderOrange)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    "Gemini BPy Assistant",
+                    "AI BPy Assistant",
                     color = TextPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
@@ -964,6 +976,75 @@ fun AiAssistantSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ExpandedBox(
+                    text = when (currentProvider) {
+                        AiProvider.AUTO -> "Auto-Detect"
+                        else -> currentProvider.name.replace("_", " ")
+                    },
+                    on_click = { expanded = true },
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    onClick = { showApiKeySheet = true },
+                    modifier = Modifier.weight(1f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, BlenderOrange),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = BlenderOrange)
+                ) {
+                    Text("API Key", color = BlenderOrange)
+                }
+            }
+
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false }
+            ) {
+                providers.forEach { (provider, label) ->
+                    val isAvailable = when (provider) {
+                        AiProvider.AUTO -> true
+                        AiProvider.GEMINI_FIREBASE -> true
+                        AiProvider.GEMINI_DIRECT -> {
+                            val key = viewModel.getApiKeyForProvider(provider)
+                            key.isNotBlank()
+                        }
+                        AiProvider.OPENAI -> {
+                            val key = viewModel.getApiKeyForProvider(provider)
+                            key.isNotBlank()
+                        }
+                        AiProvider.ANTHROPIC -> {
+                            val key = viewModel.getApiKeyForProvider(provider)
+                            key.isNotBlank()
+                        }
+                        AiProvider.FREE_LLM_API -> true
+                        else -> false
+                    }
+                    DropdownMenuItem(
+                        onClick = {
+                            viewModel.setAiProvider(provider)
+                            expanded = false
+                        },
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(label, modifier = Modifier.weight(1f))
+                                if (provider != AiProvider.AUTO && !isAvailable) {
+                                    Text("(needs key)", color = TextMuted, fontSize = 12.sp)
+                                } else if (provider == AiProvider.AUTO) {
+                                    Text("→", color = NeonCyan)
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
             // Suggestions
             Text("Sample Prompts:", color = TextSecondary, fontSize = 12.sp)
             Spacer(modifier = Modifier.height(6.dp))
@@ -988,23 +1069,11 @@ fun AiAssistantSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            OutlinedTextField(
+            TextFieldWithLabel(
                 value = promptText,
                 onValueChange = { promptText = it },
-                placeholder = { Text("Describe the 3D model you want to generate in BPY...", color = TextMuted) },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = BlenderOrange,
-                    unfocusedBorderColor = SlateCardBorder,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(100.dp)
-                    .testTag("ai_prompt_input")
+                label = "3D Model Description"
             )
-
-            Spacer(modifier = Modifier.height(12.dp))
 
             if (isAiThinking) {
                 Column(
@@ -1054,6 +1123,19 @@ fun AiAssistantSheet(
                 )
             }
         }
+    }
+
+    if (showApiKeySheet) {
+        ApiKeyConfigurationSheet(
+            provider = currentProvider,
+            currentKey = apiKeyInput,
+            onKeyChange = { viewModel.setApiKeyInput(it) },
+            onSave = {
+                viewModel.saveApiKeyForProvider(currentProvider, it)
+                showApiKeySheet = false
+            },
+            onDismiss = { showApiKeySheet = false }
+        )
     }
 }
 
@@ -1218,4 +1300,138 @@ fun ExportDialog(
             }
         }
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ExpandedBox(
+    text: String,
+    on_click: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .border(1.dp, BlenderOrange, RoundedCornerShape(8.dp))
+            .clickable { on_click() }
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Text(text, color = BlenderOrange, fontFamily = RobotoMonoFontFamily, fontSize = 12.sp)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TextFieldWithLabel(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp)
+    ) {
+        Text(label, color = TextSecondary, fontSize = 11.sp, fontFamily = RobotoMonoFontFamily)
+        Spacer(modifier = Modifier.height(4.dp))
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            textStyle = TextStyle(fontSize = 14.sp, fontFamily = RobotoMonoFontFamily),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = BlenderOrange,
+                unfocusedBorderColor = SlateCardBorder,
+                focusedTextColor = TextPrimary,
+                unfocusedTextColor = TextPrimary
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ApiKeyConfigurationSheet(
+    provider: AiProvider,
+    currentKey: String,
+    onKeyChange: (String) -> Unit,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var keyInput by remember { mutableStateOf(currentKey) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = SlateCard,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = TextSecondary) }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp)
+                .navigationBarsPadding()
+        ) {
+            Text(
+                "Configure API Key",
+                color = TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = SpaceGroteskFontFamily
+            )
+            Text(
+                when (provider) {
+                    AiProvider.GEMINI_DIRECT -> "Gemini (Direct)"
+                    AiProvider.OPENAI -> "OpenAI"
+                    AiProvider.ANTHROPIC -> "Anthropic"
+                    AiProvider.FREE_LLM_API -> "FreeLLMApi"
+                    else -> "AI Provider"
+                },
+                color = TextSecondary,
+                fontSize = 12.sp,
+                fontFamily = RobotoMonoFontFamily
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            OutlinedTextField(
+                value = keyInput,
+                onValueChange = { keyInput = it },
+                placeholder = { Text("sk-...", color = TextMuted) },
+                textStyle = TextStyle(fontFamily = RobotoMonoFontFamily, fontSize = 14.sp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = BlenderOrange,
+                    unfocusedBorderColor = SlateCardBorder
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text("Paste your API key here. Used for ${when (provider) { AiProvider.GEMINI_DIRECT -> "Gemini" AiProvider.OPENAI -> "OpenAI" AiProvider.ANTHROPIC -> "Anthropic" AiProvider.FREE_LLM_API -> "FreeLLMApi" else -> "AI" }} API calls.", color = TextMuted, fontSize = 11.sp)
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedButton(onClick = {
+                    keyInput = ""
+                    onSave("")
+                }, modifier = Modifier.weight(1f)) {
+                    Text("Clear")
+                }
+                Button(
+                    onClick = { onSave(keyInput) },
+                    enabled = keyInput.isNotBlank() || currentKey.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = BlenderOrange),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Save API Key", color = Color.White)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                Text("Cancel", color = TextSecondary)
+            }
+        }
+    }
 }

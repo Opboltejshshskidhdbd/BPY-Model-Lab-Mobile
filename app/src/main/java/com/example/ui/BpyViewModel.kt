@@ -8,6 +8,8 @@ import android.widget.Toast
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.AiProvider
+import com.example.ai.AiServiceFactory
 import com.example.ai.GeminiAiService
 import com.example.data.db.AppDatabase
 import com.example.data.model.ExecutionResult
@@ -38,6 +40,12 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     private val db = AppDatabase.getDatabase(application)
     private val scriptDao = db.scriptDao()
     private val engine = BpyEngine()
+    private var _currentAiProvider = MutableStateFlow(AiProvider.AUTO)
+    val currentAiProvider: StateFlow<AiProvider> = _currentAiProvider.asStateFlow()
+
+    private val currentAiService: AiService
+        get() = AiServiceFactory.getService(_currentAiProvider.value)
+
     private val aiService = GeminiAiService()
 
     val isNativeAvailable: Boolean = NativeBlenderEngine.isAvailable(application)
@@ -103,6 +111,18 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     // Panels & Modals
     private val _showAiSheet = MutableStateFlow(false)
     val showAiSheet: StateFlow<Boolean> = _showAiSheet.asStateFlow()
+
+    // API Key Input State
+    private val _apiKeyInput = MutableStateFlow("")
+    val apiKeyInput: StateFlow<String> = _apiKeyInput.asStateFlow()
+
+    fun setApiKeyInput(key: String) {
+        _apiKeyInput.value = key.trim()
+    }
+
+    fun clearApiKeyInput() {
+        _apiKeyInput.value = ""
+    }
 
     private val _showTemplatesDialog = MutableStateFlow(false)
     val showTemplatesDialog: StateFlow<Boolean> = _showTemplatesDialog.asStateFlow()
@@ -219,6 +239,18 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         _enableHighThinking.value = enabled
     }
 
+    fun setAiProvider(provider: AiProvider) {
+        _currentAiProvider.value = provider
+    }
+
+    fun getApiKeyForProvider(provider: AiProvider): String {
+        return AiServiceFactory.getApiKey(provider)
+    }
+
+    fun saveApiKeyForProvider(provider: AiProvider, key: String) {
+        AiServiceFactory.configureApiKey(provider, key.trim())
+    }
+
     fun executeCurrentScript(forcePreview: Boolean = false) {
         scriptJob = viewModelScope.launch {
             _isExecuting.value = true
@@ -327,16 +359,26 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun requestAiGeneration(prompt: String) {
+        val chosenProvider = _currentAiProvider.value
+        if (!currentAiService.isAvailable) {
+            Toast.makeText(getApplication(), "Provider unavailable: ${chosenProvider.name}", Toast.LENGTH_SHORT).show()
+            return
+        }
+
         viewModelScope.launch {
             _isAiThinking.value = true
+            val modelName = when (chosenProvider) {
+                AiProvider.GEMINI_FIREBASE -> "Gemini 4 Argon"
+                else -> chosenProvider.displayName
+            }
             _aiThinkingLogs.value = listOf(
                 "Analyzing 3D geometric requirements...",
-                "Activating Gemini 4 Argon with High Thinking...",
+                "Activating $modelName with High Thinking...",
                 "Formulating parametric coordinates & transform matrices...",
                 "Generating clean BPY syntax with modifiers..."
             )
 
-            val result = aiService.generateBpyScript(prompt, _enableHighThinking.value)
+            val result = currentAiService.generateBpyScript(prompt, _enableHighThinking.value)
             _isAiThinking.value = false
 
             result.onSuccess { generatedCode ->
