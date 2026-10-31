@@ -10,6 +10,7 @@
 #  - if the script stops with an error after building meshes, the GLB is still
 #    exported and the problem is reported as a warning at the top of the logs
 #  - extra files the script exported (FBX, OBJ, STL, ...) are listed in result.json
+#  - v4: bpy.context.screen.areas (viewport setup at the end of many scripts) is skipped
 #  - v3: undo is switched off (every bpy.ops call otherwise stores an undo step, which
 #    makes scripts that create hundreds of objects very slow) and timings are logged
 
@@ -84,6 +85,13 @@ def adapt_source(src, out_dir):
     new = re.sub(r"([\"'])//(?!/)", lambda m: m.group(1) + base + "/", src)
     if new != src:
         notes.append("blend-relative '//' paths now point to the output folder")
+        src = new
+
+    # There is no window or screen in headless mode: bpy.context.screen is None.
+    # Scripts only loop over its areas to aim the 3D viewport, which is irrelevant here.
+    new = re.sub(r"bpy\.context\.screen\.areas", "[]", src)
+    if new != src:
+        notes.append("bpy.context.screen.areas replaced by an empty list (no viewport in headless mode)")
         src = new
 
     # Cycles is not part of this build.
