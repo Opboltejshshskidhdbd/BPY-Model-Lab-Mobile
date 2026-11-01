@@ -5,7 +5,7 @@ package com.example.ai
  * Extracted from GeminiAiService so OpenAI / Anthropic / Gemini-Direct
  * all emit the same constrained BPY script format.
  */
-const val BPY_SYSTEM_PROMPT = """
+val BPY_SYSTEM_PROMPT = """
 You write Blender Python (bpy) scripts for a procedural 3D modeling workbench.
 The Blender version is 5.3, running in background headless mode: no UI, no viewport.
 The result is exported as GLB/glTF, so only meshes and their materials matter.
