@@ -96,7 +96,7 @@ android {
 secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
-  ignoreList.addAll(listOf("FIREBASE_APPCHECK_DEBUG_TOKEN", "FREE_LMMAPI_KEY"))
+  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

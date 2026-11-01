@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ai.AiProvider
 import com.example.engine.BpyTemplate
 import com.example.engine.BpyTemplates
 import com.example.ui.BpyViewModel
@@ -914,16 +915,8 @@ fun AiAssistantSheet(
     val thinkingLogs by viewModel.aiThinkingLogs.collectAsState()
     val enableHighThinking by viewModel.enableHighThinking.collectAsState()
     val currentProvider by viewModel.currentAiProvider.collectAsState()
-    val apiKeyInput by viewModel.apiKeyInput.collectAsState()
     var promptText by remember { mutableStateOf("") }
-    val providers = listOf(
-        AiProvider.AUTO to "Auto-Detect",
-        AiProvider.GEMINI_FIREBASE to "Gemini (Firebase)",
-        AiProvider.GEMINI_DIRECT to "Gemini (Direct)",
-        AiProvider.OPENAI to "OpenAI",
-        AiProvider.ANTHROPIC to "Anthropic",
-        AiProvider.FREE_LLM_API to "FreeLLMApi"
-    )
+    val providers = AiProvider.values().map { it to it.displayName }
 
     var expanded by remember { mutableStateOf(false) }
     var showApiKeySheet by remember { mutableStateOf(false) }
@@ -981,10 +974,7 @@ fun AiAssistantSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 ExpandedBox(
-                    text = when (currentProvider) {
-                        AiProvider.AUTO -> "Auto-Detect"
-                        else -> currentProvider.name.replace("_", " ")
-                    },
+                    text = currentProvider.displayName,
                     on_click = { expanded = true },
                     modifier = Modifier.weight(1f)
                 )
@@ -1003,24 +993,7 @@ fun AiAssistantSheet(
                 onDismissRequest = { expanded = false }
             ) {
                 providers.forEach { (provider, label) ->
-                    val isAvailable = when (provider) {
-                        AiProvider.AUTO -> true
-                        AiProvider.GEMINI_FIREBASE -> true
-                        AiProvider.GEMINI_DIRECT -> {
-                            val key = viewModel.getApiKeyForProvider(provider)
-                            key.isNotBlank()
-                        }
-                        AiProvider.OPENAI -> {
-                            val key = viewModel.getApiKeyForProvider(provider)
-                            key.isNotBlank()
-                        }
-                        AiProvider.ANTHROPIC -> {
-                            val key = viewModel.getApiKeyForProvider(provider)
-                            key.isNotBlank()
-                        }
-                        AiProvider.FREE_LLM_API -> true
-                        else -> false
-                    }
+                    val isAvailable = viewModel.isProviderReady(provider)
                     DropdownMenuItem(
                         onClick = {
                             viewModel.setAiProvider(provider)
@@ -1127,13 +1100,8 @@ fun AiAssistantSheet(
 
     if (showApiKeySheet) {
         ApiKeyConfigurationSheet(
-            provider = currentProvider,
-            currentKey = apiKeyInput,
-            onKeyChange = { viewModel.setApiKeyInput(it) },
-            onSave = {
-                viewModel.saveApiKeyForProvider(currentProvider, it)
-                showApiKeySheet = false
-            },
+            viewModel = viewModel,
+            startProvider = currentProvider,
             onDismiss = { showApiKeySheet = false }
         )
     }
@@ -1348,16 +1316,38 @@ fun TextFieldWithLabel(
     }
 }
 
+private fun providerHint(provider: AiProvider): String {
+    return when (provider) {
+        AiProvider.OPENAI -> "OpenAI key (starts with sk-). Model example: gpt-4o"
+        AiProvider.ANTHROPIC -> "Anthropic key. Model example: claude-sonnet-5-5"
+        AiProvider.GEMINI_DIRECT -> "Gemini key from Google AI Studio. Model example: gemini-2.5-flash"
+        AiProvider.FREE_LLM_API -> "Your own FreeLLMAPI server. Address example: http://127.0.0.1:3001/v1 , model: freellmapi/auto , key: your unified key"
+        AiProvider.CUSTOM_OPENAI -> "Any OpenAI-compatible server (OpenRouter, Groq, ...). Address example: https://openrouter.ai/api/v1 , then your model name and key"
+        else -> ""
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ApiKeyConfigurationSheet(
-    provider: AiProvider,
-    currentKey: String,
-    onKeyChange: (String) -> Unit,
-    onSave: (String) -> Unit,
+    viewModel: BpyViewModel,
+    startProvider: AiProvider,
     onDismiss: () -> Unit
 ) {
-    var keyInput by remember { mutableStateOf(currentKey) }
+    val configurable = listOf(
+        AiProvider.OPENAI,
+        AiProvider.ANTHROPIC,
+        AiProvider.GEMINI_DIRECT,
+        AiProvider.FREE_LLM_API,
+        AiProvider.CUSTOM_OPENAI
+    )
+    var target by remember { mutableStateOf(if (startProvider in configurable) startProvider else AiProvider.OPENAI) }
+    var keyInput by remember(target) { mutableStateOf(viewModel.getApiKeyForProvider(target)) }
+    var modelInput by remember(target) { mutableStateOf(viewModel.getModelForProvider(target)) }
+    var urlInput by remember(target) { mutableStateOf(viewModel.getBaseUrlForProvider(target)) }
+    val showUrl = target == AiProvider.OPENAI ||
+        target == AiProvider.FREE_LLM_API ||
+        target == AiProvider.CUSTOM_OPENAI
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1367,43 +1357,59 @@ fun ApiKeyConfigurationSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp)
                 .navigationBarsPadding()
         ) {
             Text(
-                "Configure API Key",
+                "AI Provider Settings",
                 color = TextPrimary,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = SpaceGroteskFontFamily
             )
             Text(
-                when (provider) {
-                    AiProvider.GEMINI_DIRECT -> "Gemini (Direct)"
-                    AiProvider.OPENAI -> "OpenAI"
-                    AiProvider.ANTHROPIC -> "Anthropic"
-                    AiProvider.FREE_LLM_API -> "FreeLLMApi"
-                    else -> "AI Provider"
-                },
+                "Keys are saved only on this phone.",
                 color = TextSecondary,
                 fontSize = 12.sp,
                 fontFamily = RobotoMonoFontFamily
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            OutlinedTextField(
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState())
+            ) {
+                configurable.forEach { option ->
+                    FilterChip(
+                        selected = option == target,
+                        onClick = { target = option },
+                        label = { Text(option.displayName, fontSize = 12.sp) }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            TextFieldWithLabel(
                 value = keyInput,
                 onValueChange = { keyInput = it },
-                placeholder = { Text("sk-...", color = TextMuted) },
-                textStyle = TextStyle(fontFamily = RobotoMonoFontFamily, fontSize = 14.sp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = BlenderOrange,
-                    unfocusedBorderColor = SlateCardBorder
-                ),
-                modifier = Modifier.fillMaxWidth()
+                label = "API KEY"
             )
-            Text("Paste your API key here. Used for ${when (provider) { AiProvider.GEMINI_DIRECT -> "Gemini" AiProvider.OPENAI -> "OpenAI" AiProvider.ANTHROPIC -> "Anthropic" AiProvider.FREE_LLM_API -> "FreeLLMApi" else -> "AI" }} API calls.", color = TextMuted, fontSize = 11.sp)
+            TextFieldWithLabel(
+                value = modelInput,
+                onValueChange = { modelInput = it },
+                label = "MODEL"
+            )
+            if (showUrl) {
+                TextFieldWithLabel(
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
+                    label = "ADDRESS (BASE URL)"
+                )
+            }
+            Text(providerHint(target), color = TextMuted, fontSize = 11.sp)
 
             Spacer(modifier = Modifier.height(20.dp))
 
@@ -1411,19 +1417,25 @@ fun ApiKeyConfigurationSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                OutlinedButton(onClick = {
-                    keyInput = ""
-                    onSave("")
-                }, modifier = Modifier.weight(1f)) {
-                    Text("Clear")
+                OutlinedButton(
+                    onClick = {
+                        keyInput = ""
+                        viewModel.saveAiSettings(target, "", modelInput, urlInput)
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Clear key")
                 }
                 Button(
-                    onClick = { onSave(keyInput) },
-                    enabled = keyInput.isNotBlank() || currentKey.isNotBlank(),
+                    onClick = {
+                        viewModel.saveAiSettings(target, keyInput, modelInput, urlInput)
+                        viewModel.setAiProvider(target)
+                        onDismiss()
+                    },
                     colors = ButtonDefaults.buttonColors(containerColor = BlenderOrange),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Save API Key", color = Color.White)
+                    Text("Save & use", color = Color.White)
                 }
             }
 

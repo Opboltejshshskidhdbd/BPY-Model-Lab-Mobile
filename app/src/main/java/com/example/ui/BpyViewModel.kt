@@ -9,7 +9,9 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiProvider
+import com.example.ai.AiService
 import com.example.ai.AiServiceFactory
+import com.example.ai.AiSettings
 import com.example.ai.GeminiAiService
 import com.example.data.db.AppDatabase
 import com.example.data.model.ExecutionResult
@@ -40,11 +42,16 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     private val db = AppDatabase.getDatabase(application)
     private val scriptDao = db.scriptDao()
     private val engine = BpyEngine()
-    private var _currentAiProvider = MutableStateFlow(AiProvider.AUTO)
+    private val _currentAiProvider = MutableStateFlow(loadSavedProvider(application))
     val currentAiProvider: StateFlow<AiProvider> = _currentAiProvider.asStateFlow()
 
     private val currentAiService: AiService
         get() = AiServiceFactory.getService(_currentAiProvider.value)
+
+    private fun loadSavedProvider(app: Application): AiProvider {
+        AiSettings.init(app)
+        return AiSettings.selectedProvider()
+    }
 
     private val aiService = GeminiAiService()
 
@@ -111,18 +118,6 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     // Panels & Modals
     private val _showAiSheet = MutableStateFlow(false)
     val showAiSheet: StateFlow<Boolean> = _showAiSheet.asStateFlow()
-
-    // API Key Input State
-    private val _apiKeyInput = MutableStateFlow("")
-    val apiKeyInput: StateFlow<String> = _apiKeyInput.asStateFlow()
-
-    fun setApiKeyInput(key: String) {
-        _apiKeyInput.value = key.trim()
-    }
-
-    fun clearApiKeyInput() {
-        _apiKeyInput.value = ""
-    }
 
     private val _showTemplatesDialog = MutableStateFlow(false)
     val showTemplatesDialog: StateFlow<Boolean> = _showTemplatesDialog.asStateFlow()
@@ -241,14 +236,31 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAiProvider(provider: AiProvider) {
         _currentAiProvider.value = provider
+        AiSettings.setSelectedProvider(provider)
+    }
+
+    fun isProviderReady(provider: AiProvider): Boolean {
+        return AiServiceFactory.getService(provider).isAvailable
     }
 
     fun getApiKeyForProvider(provider: AiProvider): String {
-        return AiServiceFactory.getApiKey(provider)
+        return AiSettings.apiKey(provider)
     }
 
-    fun saveApiKeyForProvider(provider: AiProvider, key: String) {
-        AiServiceFactory.configureApiKey(provider, key.trim())
+    fun getModelForProvider(provider: AiProvider): String {
+        return AiSettings.model(provider)
+    }
+
+    fun getBaseUrlForProvider(provider: AiProvider): String {
+        return AiSettings.baseUrl(provider)
+    }
+
+    fun saveAiSettings(provider: AiProvider, key: String, model: String, baseUrl: String) {
+        AiSettings.setApiKey(provider, key)
+        AiSettings.setModel(provider, model)
+        if (AiSettings.hasBaseUrl(provider)) {
+            AiSettings.setBaseUrl(provider, baseUrl)
+        }
     }
 
     fun executeCurrentScript(forcePreview: Boolean = false) {
