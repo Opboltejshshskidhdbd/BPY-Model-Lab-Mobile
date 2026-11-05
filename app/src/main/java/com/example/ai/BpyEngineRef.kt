@@ -7,7 +7,7 @@ package com.example.ai
  * AI must use these features instead of raw bpy.ops where possible.
  */
 object BpyEngineRef {
-    const val CONTENT = """
+    val CONTENT = """
         ============================================================
         BPY MODEL LAB — ENGINE CAPABILITY REFERENCE (v5.3)
         ============================================================
