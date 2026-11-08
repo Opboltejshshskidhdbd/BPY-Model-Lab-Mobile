@@ -1,0 +1,91 @@
+name: Build BPy Model Lab APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+
+      - name: Accept Android SDK Licenses
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          mkdir -p "$SDK_ROOT/licenses"
+          printf "24333f8a63b6825ea9c5514f83c2829b004d1fee\n84831b9409646a32ee0eee5eb4a65d583e484a06\nd56f5187479451eabf01fb78af6dfcb131a6481e\n" > "$SDK_ROOT/licenses/android-sdk-license"
+          printf "859f317696f67ef3d7f30a50a5560e7834b43903\n" > "$SDK_ROOT/licenses/android-sdk-preview-license"
+          printf "84831b9409646a32ee0eee5eb4a65d583e484a06\n" > "$SDK_ROOT/licenses/android-googletv-license"
+
+      - name: Make Gradlew Executable
+        run: chmod +x gradlew
+
+      - name: Setup Keystores for CI Build
+        run: |
+          if [ ! -f debug.keystore ]; then
+            echo "Generating debug.keystore..."
+            keytool -genkey -v -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          else
+            echo "debug.keystore already exists, skipping."
+          fi
+
+          if [ ! -f my-upload-key.jks ]; then
+            echo "Generating my-upload-key.jks..."
+            keytool -genkey -v -keystore my-upload-key.jks \
+              -storepass android \
+              -alias upload \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Release,O=Android,C=US"
+          else
+            echo "my-upload-key.jks already exists, skipping."
+          fi
+
+      - name: Download Blender Native Bundle
+        env:
+          ENGINE_REPO: Opboltejshshskidhdbd/blender
+          ENGINE_TAG: engine-2
+        run: |
+          curl -fL -o engine-bundle.zip "https://github.com/$ENGINE_REPO/releases/download/$ENGINE_TAG/engine-bundle.zip"
+          mkdir -p engine_bundle
+          unzip -q engine-bundle.zip -d engine_bundle
+          ls -la engine_bundle
+          du -sh engine_bundle/*
+
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: BPy-Model-Lab-Debug-APK
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 14

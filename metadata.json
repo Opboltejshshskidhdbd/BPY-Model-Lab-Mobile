@@ -1,0 +1,6 @@
+{
+  "name": "BPy Model Lab",
+  "description": "Mobile Blender Python workbench to write scripts, generate 3D models with AI, inspect geometries in 3D, and export assets on Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

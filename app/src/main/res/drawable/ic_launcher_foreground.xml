@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Top Face of 3D Cube (Blender Orange Accent) -->
+    <path
+        android:fillColor="#F57921"
+        android:pathData="M54,26 L76,37 L54,48 L32,37 Z" />
+    <!-- Left Face of 3D Cube -->
+    <path
+        android:fillColor="#E0620E"
+        android:pathData="M32,37 L54,48 L54,74 L32,63 Z" />
+    <!-- Right Face of 3D Cube -->
+    <path
+        android:fillColor="#B84C05"
+        android:pathData="M54,48 L76,37 L76,63 L54,74 Z" />
+    <!-- Wireframe Neon Edges -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="2.2"
+        android:pathData="M54,26 L76,37 L76,63 L54,74 L32,63 L32,37 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="2"
+        android:pathData="M54,48 L54,74 M54,48 L76,37 M54,48 L32,37" />
+    <!-- Center Python Orbit Point (Cyan Sphere) -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M54,48 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+    <!-- Small Coordinate Axis Indicators -->
+    <path
+        android:fillColor="#F43F5E"
+        android:pathData="M76,63 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M32,63 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+    <path
+        android:fillColor="#6366F1"
+        android:pathData="M54,26 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+</vector>

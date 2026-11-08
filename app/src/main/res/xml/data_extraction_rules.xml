@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- API keys typed in the app must not leave the phone through backup or transfer. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="bpy_ai_settings.xml"/>
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="bpy_ai_settings.xml"/>
+    </device-transfer>
+</data-extraction-rules>

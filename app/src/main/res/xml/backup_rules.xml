@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- API keys typed in the app must not be uploaded to cloud backup. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="bpy_ai_settings.xml"/>
+</full-backup-content>

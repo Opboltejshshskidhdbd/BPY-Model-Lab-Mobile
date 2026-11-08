@@ -1,0 +1,156 @@
+package com.example.ui.viewer
+
+import android.annotation.SuppressLint
+import android.graphics.Color as AndroidColor
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.viewinterop.AndroidView
+import org.json.JSONObject
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun Model3DViewer(
+    meshJson: String?,
+    glbBase64: String?,
+    isWireframe: Boolean = false,
+    autoRotate: Boolean = false,
+    showGrid: Boolean = true,
+    showReferenceDummy: Boolean = false,
+    cameraPreset: String = "iso",
+    modifier: Modifier = Modifier,
+    onModelLoaded: ((vertices: Int, faces: Int) -> Unit)? = null
+) {
+    val webViewHolder = remember { WebViewHolder() }
+
+    Box(modifier = modifier.background(Color(0xFF0B1019))) {
+        AndroidView(
+            factory = { context ->
+                WebView(context).apply {
+                    setBackgroundColor(AndroidColor.TRANSPARENT)
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.allowFileAccess = true
+                    settings.allowContentAccess = true
+                    settings.allowFileAccessFromFileURLs = true
+                    settings.allowUniversalAccessFromFileURLs = true
+
+                    addJavascriptInterface(object {
+                        @JavascriptInterface
+                        fun onModelStats(verts: Int, faces: Int) {
+                            onModelLoaded?.invoke(verts, faces)
+                        }
+
+                        @JavascriptInterface
+                        fun onViewerReady() {
+                            post {
+                                webViewHolder.isReady = true
+                                webViewHolder.loadModel(meshJson, glbBase64)
+                                webViewHolder.setWireframe(isWireframe)
+                                webViewHolder.setAutoRotate(autoRotate)
+                                webViewHolder.toggleGrid(showGrid)
+                                webViewHolder.toggleReferenceFigure(showReferenceDummy)
+                                webViewHolder.setCameraPreset(cameraPreset)
+                            }
+                        }
+                    }, "AndroidBridge")
+
+                    webChromeClient = WebChromeClient()
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            webViewHolder.isReady = true
+                            webViewHolder.loadModel(meshJson, glbBase64)
+                            webViewHolder.setWireframe(isWireframe)
+                            webViewHolder.setAutoRotate(autoRotate)
+                            webViewHolder.toggleGrid(showGrid)
+                            webViewHolder.toggleReferenceFigure(showReferenceDummy)
+                            webViewHolder.setCameraPreset(cameraPreset)
+                        }
+                    }
+
+                    loadUrl("file:///android_asset/viewer.html")
+                    webViewHolder.webView = this
+                }
+            },
+            update = {
+                if (webViewHolder.isReady) {
+                    webViewHolder.loadModel(meshJson, glbBase64)
+                    webViewHolder.setWireframe(isWireframe)
+                    webViewHolder.setAutoRotate(autoRotate)
+                    webViewHolder.toggleGrid(showGrid)
+                    webViewHolder.toggleReferenceFigure(showReferenceDummy)
+                    webViewHolder.setCameraPreset(cameraPreset)
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewHolder.webView?.destroy()
+            webViewHolder.webView = null
+        }
+    }
+}
+
+class WebViewHolder {
+    var webView: WebView? = null
+    var isReady = false
+    private var lastKey: String? = null
+
+    fun loadModel(meshJson: String?, glbBase64: String?) {
+        val currentKey = meshJson?.hashCode()?.toString() ?: glbBase64?.hashCode()?.toString()
+        if (currentKey == lastKey && lastKey != null) return
+        lastKey = currentKey
+
+        if (meshJson != null && meshJson.isNotBlank()) {
+            val escaped = JSONObject.quote(meshJson)
+            val script = "if (window.loadMeshJson) { window.loadMeshJson($escaped); }"
+            webView?.post { webView?.evaluateJavascript(script, null) }
+        } else if (glbBase64 != null && glbBase64.isNotBlank()) {
+            val script = "if (window.loadGlbBase64) { window.loadGlbBase64('$glbBase64'); }"
+            webView?.post { webView?.evaluateJavascript(script, null) }
+        }
+    }
+
+    fun setWireframe(wireframe: Boolean) {
+        val script = "if (window.toggleWireframe) { window.toggleWireframe($wireframe); }"
+        webView?.post { webView?.evaluateJavascript(script, null) }
+    }
+
+    fun setAutoRotate(rotate: Boolean) {
+        val script = "if (window.toggleAutoRotate) { window.toggleAutoRotate($rotate); }"
+        webView?.post { webView?.evaluateJavascript(script, null) }
+    }
+
+    fun toggleGrid(show: Boolean) {
+        val script = "if (window.toggleGrid) { window.toggleGrid($show); }"
+        webView?.post { webView?.evaluateJavascript(script, null) }
+    }
+
+    fun toggleReferenceFigure(show: Boolean) {
+        val script = "if (window.toggleReferenceFigure) { window.toggleReferenceFigure($show); }"
+        webView?.post { webView?.evaluateJavascript(script, null) }
+    }
+
+    fun setCameraPreset(preset: String) {
+        val script = "if (window.setCameraPreset) { window.setCameraPreset('$preset'); }"
+        webView?.post { webView?.evaluateJavascript(script, null) }
+    }
+
+    fun resetCamera() {
+        val script = "if (window.resetCamera) { window.resetCamera(); }"
+        webView?.post { webView?.evaluateJavascript(script, null) }
+    }
+}
