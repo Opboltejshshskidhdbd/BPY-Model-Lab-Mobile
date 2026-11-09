@@ -38,6 +38,7 @@
             android:name="org.blender.blender.EngineActivity"
             android:process=":engine"
             android:exported="false"
+            android:taskAffinity="${applicationId}.engine"
             android:launchMode="singleTask"
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"

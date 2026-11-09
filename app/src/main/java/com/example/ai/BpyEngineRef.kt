@@ -26,14 +26,20 @@ Helper signatures (already defined before your script starts):
   parametric_profile(rings, segments=24, mat=None)                      rings = [(height, radius), ...] (a third value = twist is optional)
   section(center, width, height, axis="Y", power=2.0, segments=24)      closed loop of points; axis is the travel direction
   loft(name, sections, mat=None, caps=True, smooth=True)                closed solid through equal-length sections
+  make_pbr(name, kind, color, color2=None, metallic=0, roughness=0.5, rough_var=0.3, normal_strength=2.0, tiles=(1,1), seed=1, rotate=False)
+     generated colour + normal + roughness maps. kinds: leather brushed hammered damascus scales wood stone weave carbon tread panels flake bumps
+     Example: steel = make_pbr("Steel", "brushed", (0.85, 0.86, 0.9), (0.4, 0.4, 0.45), metallic=1.0, roughness=0.3)
 All helpers return the created object. rot is an Euler tuple in radians. loc, start, end are (x, y, z).
 
 Generators (tested, return anchors dict):
   car(length=4.4, width=1.8, height=1.3, wheel_radius=0.34, style="sport"|"muscle"|"sedan"|"suv", body=paint_mat, glass=None, chrome=None, tire=None, name="Car", loc=(0,0,0),
-      stripes=None|True|mat, spoiler=False, hood_scoop=False, flares=False, interior=True, spokes=5)
-  sword(style="knight"|"katana"|"greatsword"|"scimitar", blade_length=None, blade_width=None, thickness=None, guard_width=None, grip_length=None, curve=None, blade=mat, guard=mat, grip=mat, fuller=mat, name="Sword", loc=(0,0,0), glow=(r,g,b)|None, gem=(r,g,b)|None)
+      stripes=None|True|mat, spoiler=False, hood_scoop=False, flares=False, interior=True, spokes=5,
+      splitter=False, diffuser=False, exhausts=2)
+  sword(style="knight"|"katana"|"greatsword"|"scimitar", blade_length=None, blade_width=None, thickness=None, guard_width=None, grip_length=None, curve=None, blade=mat, guard=mat, grip=mat, fuller=mat, name="Sword", loc=(0,0,0), glow=(r,g,b)|None, gem=(r,g,b)|None, scabbard=None|True|mat)
   Example: info = car(style="muscle", body=make_mat("Paint", (0.7, 0.05, 0.05), metallic=0.6, roughness=0.2))
-           cube("Spoiler", (info["rear_x"] + 0.1, 0, info["belt_z"] + 0.12), (0.15, info["width"] * 0.8, 0.03), info["chrome"])
+           x, y, z = info["at"](-1.0, 0.0, 0.35)      # rear centre, low: never guess which axis is the length
+           cube("RearBadge", (x - 0.01, y, z), (0.02, 0.4, 0.06), info["chrome"])
+           px, py, pz = sword_info["along"](0.5)         # middle of a sword
 
 Patterns that keep parts connected:
   def spine_point(t): return Vector((x(t), y(t), z(t)))     # one path function shared by every attached part

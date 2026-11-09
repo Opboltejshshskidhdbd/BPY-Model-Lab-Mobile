@@ -264,6 +264,25 @@ def loft(name, sections, mat=None, caps=True, smooth=True):
         bm.free()
     except Exception:
         pass
+    # UVs: u runs around the section, v along the loft; caps are projected flat. Textured materials need these.
+    try:
+        S = len(sections)
+        uvs = []
+        for k in range(S - 1):
+            for i in range(n):
+                u0, u1, v0, v1 = i / n, (i + 1) / n, k / (S - 1), (k + 1) / (S - 1)
+                uvs += [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+        if caps:
+            for sec in (list(reversed(sections[0])), list(sections[-1])):
+                ext = [max(p[a] for p in sec) - min(p[a] for p in sec) for a in range(3)]
+                ax = sorted(range(3), key=lambda a: -ext[a])[:2]
+                lo = [min(p[a] for p in sec) for a in ax]
+                for p in sec:
+                    uvs.append(((p[ax[0]] - lo[0]) / (ext[ax[0]] or 1.0), (p[ax[1]] - lo[1]) / (ext[ax[1]] or 1.0)))
+        layer = me.uv_layers.new(name="UVMap")
+        layer.data.foreach_set("uv", [c for uv in uvs for c in uv])
+    except Exception as ex:
+        print("[loft] uv generation skipped: %s" % ex)
     if smooth:
         for p in me.polygons:
             p.use_smooth = True
@@ -272,6 +291,212 @@ def loft(name, sections, mat=None, caps=True, smooth=True):
         me.materials.append(mat)
     bpy.context.scene.collection.objects.link(obj)
     return obj
+
+# ======================================================================================
+# PROCEDURAL PBR TEXTURES (numpy). Real models get their realism from texture maps (normal, roughness, colour),
+# not from polygon count. make_pbr builds all maps from one generated height field at runtime, so nothing is
+# bundled in the app. If numpy or the node wiring fails it falls back to a plain make_mat material.
+# ======================================================================================
+try:
+    import numpy as np
+except Exception:
+    np = None
+
+
+def _grid(n):
+    return np.arange(n, dtype=np.float32) / n
+
+
+def _fbm(size, nx, ny, octaves, rng):
+    """Tileable fractal value noise in [0,1]; nx, ny are base cells along x and y."""
+    out = np.zeros((size, size), np.float32)
+    amp, tot = 1.0, 0.0
+    for o in range(octaves):
+        cx, cy = max(2, int(nx * 2 ** o)), max(2, int(ny * 2 ** o))
+        g = rng.random((cy + 1, cx + 1)).astype(np.float32)
+        g[-1, :] = g[0, :]
+        g[:, -1] = g[:, 0]
+        ys = np.linspace(0, cy, size, endpoint=False)
+        xs = np.linspace(0, cx, size, endpoint=False)
+        y0, x0 = ys.astype(int), xs.astype(int)
+        fy = (ys - y0)[:, None].astype(np.float32)
+        fx = (xs - x0)[None, :].astype(np.float32)
+        fy, fx = fy * fy * (3 - 2 * fy), fx * fx * (3 - 2 * fx)
+        a, b = g[y0][:, x0], g[y0][:, x0 + 1]
+        c, d = g[y0 + 1][:, x0], g[y0 + 1][:, x0 + 1]
+        out += amp * (a * (1 - fx) * (1 - fy) + b * fx * (1 - fy) + c * (1 - fx) * fy + d * fx * fy)
+        tot += amp
+        amp *= 0.5
+    return out / tot
+
+
+def _norm01(h):
+    lo, hi = float(h.min()), float(h.max())
+    return (h - lo) / (hi - lo) if hi - lo > 1e-6 else np.zeros_like(h)
+
+
+def _height(kind, size, tiles, seed, rotate=False):
+    rng = np.random.default_rng(seed)
+    tu, tv = float(tiles[0]), float(tiles[1])
+    U = np.tile(_grid(size)[None, :], (size, 1)) * tu
+    V = np.tile(_grid(size)[:, None], (1, size)) * tv
+    if rotate:
+        U, V = V, U
+    if kind == "leather":
+        pores = (_fbm(size, 40, 40, 2, rng) > 0.66).astype(np.float32)
+        h = 0.55 * _fbm(size, 10, 10, 4, rng) + 0.45 * (1 - 0.9 * pores)
+    elif kind == "brushed":
+        h = _fbm(size, 2, 90, 3, rng)
+    elif kind == "hammered":
+        pts = rng.random((70, 2)).astype(np.float32)
+        d = np.full((size, size), 9.0, np.float32)
+        gx, gy = _grid(size)[None, :], _grid(size)[:, None]
+        for px, py in pts:
+            dx = np.abs(gx - px); dx = np.minimum(dx, 1 - dx)
+            dy = np.abs(gy - py); dy = np.minimum(dy, 1 - dy)
+            d = np.minimum(d, np.sqrt(dx * dx + dy * dy))
+        h = np.clip(d / 0.085, 0, 1) ** 0.6 * 0.8 + 0.2 * _fbm(size, 20, 20, 3, rng)
+    elif kind == "damascus":
+        warp = 2.2 * _fbm(size, 3, 3, 4, rng) + 0.8 * _fbm(size, 9, 9, 3, rng)
+        h = 0.5 + 0.5 * np.sin(2 * np.pi * (U * 6.0 + warp))
+        h = 0.8 * h + 0.2 * _fbm(size, 4, 60, 3, rng)
+    elif kind == "scales":
+        rows, cols = 10.0, 7.0
+        r = np.floor(V * rows)
+        lx = (U * cols + 0.5 * (r % 2)) % 1.0 - 0.5
+        ly = (V * rows) % 1.0
+        d = np.sqrt(lx * lx + (ly - 0.15) ** 2 * 0.55)
+        h = np.clip(1 - d / 0.62, 0, 1) ** 0.8
+        h = 0.85 * h + 0.15 * _fbm(size, 12, 12, 2, rng)
+    elif kind == "wood":
+        warp = 2.5 * _fbm(size, 2, 5, 3, rng)
+        ring = (V * 9.0 + warp) % 1.0
+        h = 0.65 * ring + 0.35 * _fbm(size, 3, 70, 3, rng)
+    elif kind == "stone":
+        n = _fbm(size, 5, 5, 6, rng)
+        crack = np.clip(1 - np.abs(_fbm(size, 4, 4, 3, rng) - 0.5) * 18, 0, 1)
+        h = 0.8 * n - 0.35 * crack
+    elif kind == "weave":
+        cols, rows = 6.0, 6.0
+        cx, cy = np.floor(U * cols), np.floor(V * rows)
+        px, py = (U * cols) % 1.0, (V * rows) % 1.0
+        hor = np.sqrt(np.sin(np.pi * py) + 1e-4) * (0.72 + 0.28 * np.sin(np.pi * px))
+        ver = np.sqrt(np.sin(np.pi * px) + 1e-4) * (0.72 + 0.28 * np.sin(np.pi * py))
+        h = np.where(((cx + cy) % 2) == 0, hor, ver) * (0.92 + 0.08 * _fbm(size, 16, 16, 2, rng))
+    elif kind == "carbon":
+        cols, rows = 10.0, 10.0
+        cx, cy = np.floor(U * cols), np.floor(V * rows)
+        px, py = (U * cols) % 1.0, (V * rows) % 1.0
+        diag = ((cx + cy) // 2) % 2
+        a = np.sin(np.pi * ((px + py * 0.5) % 1.0))
+        b = np.sin(np.pi * ((py + px * 0.5) % 1.0))
+        h = np.where(diag == 0, a, b)
+    elif kind == "tread":
+        chev = np.abs(((U * 14.0) % 1.0) - 0.5) * 2.0
+        phase = (V * 3.0 + chev * 0.45) % 1.0
+        groove = np.clip(np.abs(phase - 0.5) * 5.0, 0, 1)
+        h = 0.25 + 0.75 * groove
+        h = h * (0.94 + 0.06 * _fbm(size, 30, 30, 2, rng))
+    elif kind == "panels":
+        gx, gy = (U * 4.0) % 1.0, (V * 4.0) % 1.0
+        line = np.minimum(np.minimum(gx, 1 - gx), np.minimum(gy, 1 - gy))
+        h = np.clip(line * 55.0, 0, 1) * 0.5 + 0.5 - 0.06
+        cxm, cym = (gx - 0.5), (gy - 0.5)
+        for ox in (-0.4, 0.4):
+            for oy in (-0.4, 0.4):
+                rv = np.sqrt((cxm - ox) ** 2 + (cym - oy) ** 2)
+                h += np.clip(1 - rv / 0.03, 0, 1) * 0.3
+        h = h * (0.95 + 0.05 * _fbm(size, 20, 20, 2, rng))
+    elif kind == "flake":
+        h = rng.random((size, size)).astype(np.float32)
+        h = 0.5 * h + 0.5 * _fbm(size, 120, 120, 1, rng)
+    else:  # "bumps"
+        h = _fbm(size, 8, 8, 5, rng)
+    return _norm01(h.astype(np.float32))
+
+
+def _put_image(name, arr, srgb):
+    size = arr.shape[0]
+    img = bpy.data.images.new(name, size, size, alpha=False)
+    rgba = np.ones((size, size, 4), np.float32)
+    rgba[..., :3] = np.clip(arr, 0, 1)
+    img.pixels.foreach_set(rgba.ravel())
+    img.colorspace_settings.name = "sRGB" if srgb else "Non-Color"
+    try:
+        img.pack()
+    except Exception:
+        pass
+    return img
+
+
+def make_pbr(name, kind="bumps", color=(0.5, 0.5, 0.5), color2=None, metallic=0.0, roughness=0.5,
+             rough_var=0.3, normal_strength=2.0, tiles=(1, 1), size=256, seed=1, rotate=False,
+             emission=None, emission_strength=2.0):
+    """Material with generated colour, normal and roughness maps from one height field.
+    kind: leather | brushed | hammered | damascus | scales | wood | stone | weave | carbon | tread | panels | flake | bumps.
+    tiles=(u, v) repeats the pattern; rotate=True turns the pattern 90 degrees (stripes along the other axis).
+    Needs UVs: every helper (cube, cylinder, cone, uv_sphere, torus, loft) provides them."""
+    existing = bpy.data.materials.get(name)
+    if existing is not None:
+        return existing
+    try:
+        if np is None:
+            raise RuntimeError("numpy unavailable")
+        size = int(min(max(size, 64), 1024))
+        h = _height(kind, size, tiles, seed, rotate)
+        c1 = np.array(color[:3], np.float32)
+        c2 = np.array(color2[:3] if color2 is not None else [x * 0.5 for x in color[:3]], np.float32)
+        t = (h ** 0.9)[..., None]
+        albedo = c2 + (c1 - c2) * t
+        albedo = albedo * (0.82 + 0.18 * h)[..., None]
+        k = float(normal_strength) * size / 48.0
+        dx = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * 0.5 * k
+        dy = (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * 0.5 * k
+        nrm = np.stack([-dx, -dy, np.ones_like(h)], -1)
+        nrm /= np.linalg.norm(nrm, axis=-1, keepdims=True)
+        normal = nrm * 0.5 + 0.5
+        rough = np.clip(roughness + rough_var * (0.5 - h), 0.04, 1.0)
+        rough3 = np.repeat(rough[..., None], 3, -1)
+
+        m = bpy.data.materials.new(name)
+        m.diffuse_color = (float(color[0]), float(color[1]), float(color[2]), 1.0)
+        m.use_nodes = True
+        nt = m.node_tree
+        bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
+        bsdf.inputs["Metallic"].default_value = float(metallic)
+
+        def tex(img, x, y):
+            n = nt.nodes.new("ShaderNodeTexImage")
+            n.image = img
+            n.location = (x, y)
+            return n
+
+        t_alb = tex(_put_image(name + "_albedo", albedo, True), -700, 300)
+        nt.links.new(t_alb.outputs["Color"], bsdf.inputs["Base Color"])
+        t_rgh = tex(_put_image(name + "_rough", rough3, False), -700, 0)
+        nt.links.new(t_rgh.outputs["Color"], bsdf.inputs["Roughness"])
+        t_nrm = tex(_put_image(name + "_normal", normal, False), -1000, -300)
+        nm = nt.nodes.new("ShaderNodeNormalMap")
+        nm.inputs["Strength"].default_value = 1.0
+        nt.links.new(t_nrm.outputs["Color"], nm.inputs["Color"])
+        nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
+        if emission is not None:
+            e = tuple(emission)
+            bsdf.inputs["Emission Color"].default_value = (e[0], e[1], e[2], 1.0)
+            bsdf.inputs["Emission Strength"].default_value = emission_strength
+        return m
+    except Exception as ex:
+        print("[pbr] %s fell back to a plain material: %s" % (name, ex))
+        try:
+            m0 = bpy.data.materials.get(name)
+            if m0 is not None:
+                bpy.data.materials.remove(m0)
+        except Exception:
+            pass
+        return make_mat(name, color, metallic=metallic, roughness=roughness, emission=emission,
+                        emission_strength=emission_strength)
+
+
 
 
 # ======================================================================================
@@ -285,12 +510,16 @@ def _m(given, name, color, **kw):
 
 def car(length=4.4, width=1.8, height=1.3, wheel_radius=0.34, style="sport", body=None,
         glass=None, chrome=None, tire=None, name="Car", loc=(0, 0, 0),
-        stripes=None, spoiler=False, hood_scoop=False, flares=False, interior=True, spokes=5):
+        stripes=None, spoiler=False, hood_scoop=False, flares=False, interior=True, spokes=5,
+        splitter=False, diffuser=False, exhausts=2):
     """Complete car. Length along X (front = +X), width along Y, Z up, wheels on Z=0.
     style: sport | muscle | sedan | suv. body = paint material (make_mat).
     Options that are placed correctly for you: stripes (True for white, or a make_mat material: two racing stripes
     over hood, roof and trunk), spoiler, hood_scoop, flares (wheel-arch lips), interior (seats, dash, steering
-    wheel visible through semi-transparent glass), spokes (spoke count of the wheels). Returns an anchors dict."""
+    wheel visible through semi-transparent glass), spokes (spoke count of the wheels), splitter, diffuser,
+    exhausts (2 or 4 tips).
+    The returned dict has info["at"](u, v, w): world position on the car without guessing axes, where u runs from
+    -1 (rear) to +1 (front), v from -1 (left) to +1 (right) and w from 0 (ground) to 1 (roof)."""
     L, W, H = float(length), float(width), float(height)
     r = float(wheel_radius)
     ox, oy, oz = loc
@@ -315,7 +544,8 @@ def car(length=4.4, width=1.8, height=1.3, wheel_radius=0.34, style="sport", bod
     else:
         glass_m = make_mat(name + "_Glass", (0.05, 0.08, 0.12), metallic=0.3, roughness=0.05)
     chrome_m = _m(chrome, name + "_Chrome", (0.85, 0.87, 0.9), metallic=1.0, roughness=0.12)
-    tire_m = _m(tire, name + "_Tire", (0.04, 0.04, 0.04), roughness=0.9)
+    tire_m = tire if tire is not None else make_pbr(name + "_Tire", "tread", (0.10, 0.10, 0.10), (0.03, 0.03, 0.03),
+                                                    roughness=0.9, rough_var=0.2, normal_strength=2.5, tiles=(3, 1))
     dark_m = make_mat(name + "_Dark", (0.02, 0.02, 0.025), roughness=0.6)
     lamp_m = make_mat(name + "_Headlamp", (1.0, 0.95, 0.8), emission=(1.0, 0.9, 0.6), emission_strength=3.0)
     tail_m = make_mat(name + "_Taillamp", (0.9, 0.02, 0.02), emission=(1.0, 0.0, 0.0), emission_strength=2.5)
@@ -383,11 +613,24 @@ def car(length=4.4, width=1.8, height=1.3, wheel_radius=0.34, style="sport", bod
         uv_sphere("%s_Headlight%s" % (name, s), P(L / 2 - 0.14, sy * 0.30 * W, hb - 0.13), radius=0.085,
                   mat=lamp_m, scale=(0.7, 1.3, 0.8))
         cube("%s_Taillight%s" % (name, s), P(-L / 2 + 0.03, sy * 0.33 * W, hb - 0.10), (0.05, 0.30, 0.07), tail_m)
-        limb("%s_Exhaust%s" % (name, s), P(-L / 2 + 0.05, sy * 0.30 * W, c + 0.10),
-             P(-L / 2 - 0.08, sy * 0.30 * W, c + 0.10), 0.04, 0.04, chrome_m)
     cube(name + "_FrontBumper", P(L / 2 - 0.015, 0, c + 0.10), (0.07, W * 0.84, 0.09), chrome_m, bevel=0.01)
     cube(name + "_RearBumper", P(-L / 2 + 0.015, 0, c + 0.10), (0.07, W * 0.84, 0.09), chrome_m, bevel=0.01)
     cube(name + "_Grille", P(L / 2 - 0.005, 0, hb - 0.20), (0.03, W * 0.40, 0.07), dark_m)
+
+    # --- exhaust tips, splitter, diffuser
+    ex_y = [0.30] if int(exhausts) <= 1 else ([0.26, 0.34] if int(exhausts) == 2 else [0.18, 0.28, 0.38])
+    if int(exhausts) == 2:
+        ex_y = [0.30]
+    for yy in ex_y:
+        for sy in (-1, 1):
+            limb("%s_Exhaust%s%s" % (name, "L" if sy < 0 else "R", int(yy * 100)),
+                 P(-L / 2 + 0.05, sy * yy * W, c + 0.10), P(-L / 2 - 0.08, sy * yy * W, c + 0.10), 0.04, 0.04, chrome_m)
+    if splitter:
+        cube(name + "_Splitter", P(L / 2 - 0.10, 0, c + 0.03), (0.34, W * 0.90, 0.035), dark_m, bevel=0.01)
+    if diffuser:
+        cube(name + "_Diffuser", P(-L / 2 + 0.12, 0, c + 0.06), (0.36, W * 0.62, 0.06), dark_m, bevel=0.01)
+        for k in range(5):
+            cube("%s_DiffuserFin%d" % (name, k), P(-L / 2 + 0.10, (k - 2) * W * 0.12, c + 0.14), (0.30, 0.015, 0.14), dark_m)
 
     # --- doors, handles, mirrors
     xa, xb = xs(t0 + 0.08), xs(t1 - 0.08)
@@ -407,7 +650,8 @@ def car(length=4.4, width=1.8, height=1.3, wheel_radius=0.34, style="sport", bod
 
     # --- interior visible through the glass
     if interior:
-        seat_m = make_mat(name + "_Seat", (0.06, 0.05, 0.05), roughness=0.7)
+        seat_m = make_pbr(name + "_Seat", "leather", (0.12, 0.10, 0.10), (0.03, 0.02, 0.02),
+                          roughness=0.55, rough_var=0.25, normal_strength=1.5, tiles=(2, 2))
         xseat = xs(t0 + 0.40 * (t1 - t0))
         for sy in (-1, 1):
             s = "L" if sy < 0 else "R"
@@ -448,7 +692,11 @@ def car(length=4.4, width=1.8, height=1.3, wheel_radius=0.34, style="sport", bod
         cube(name + "_Scoop", P(xsc, 0, hb - 0.02), (0.55, 0.36, 0.10), paint, bevel=0.015)
         cube(name + "_ScoopIntake", P(xsc + 0.28, 0, hb - 0.02), (0.03, 0.28, 0.07), dark_m)
 
+    def _at(u, v, w):
+        return (ox + u * L / 2, oy + v * W / 2, oz + w * H)
+
     return {
+        "at": _at, "forward_axis": "+X", "up_axis": "+Z",
         "length": L, "width": W, "height": H, "belt_z": hb, "roof_z": H, "ground_clearance": c,
         "front_x": L / 2, "rear_x": -L / 2, "hood_x": (xs(t1), L / 2), "trunk_x": (-L / 2, xs(t0)),
         "wheel_centers": wheels, "paint": paint, "chrome": chrome_m, "dark": dark_m,
@@ -457,10 +705,12 @@ def car(length=4.4, width=1.8, height=1.3, wheel_radius=0.34, style="sport", bod
 
 def sword(style="knight", blade_length=None, blade_width=None, thickness=None, guard_width=None,
           grip_length=None, curve=None, blade=None, guard=None, grip=None, fuller=None,
-          name="Sword", loc=(0, 0, 0), glow=None, gem=None):
+          name="Sword", loc=(0, 0, 0), glow=None, gem=None, scabbard=None):
     """Complete sword standing on Z (pommel at bottom, tip up). style: knight | katana | greatsword | scimitar.
     Any size argument overrides the style preset. Materials come from make_mat (blade, guard, grip, fuller).
-    glow=(r, g, b) makes the fuller a glowing inlay; gem=(r, g, b) sets glowing gems on the pommel and guard."""
+    glow=(r, g, b) makes the fuller a glowing inlay; gem=(r, g, b) sets glowing gems on the pommel and guard;
+    scabbard=True (or a make_mat material) adds a matching scabbard standing beside the sword.
+    The returned dict has info["along"](t): point on the sword centre line, t=0 pommel .. t=1 tip."""
     presets = {
         "knight": (0.95, 0.08, 0.022, 0.26, 0.22, 0.0, "bar"),
         "katana": (0.72, 0.034, 0.009, 0.08, 0.26, 0.05, "disc"),
@@ -477,9 +727,13 @@ def sword(style="knight", blade_length=None, blade_width=None, thickness=None, g
     ox, oy, oz = loc
     P = lambda x, y, z: (x + ox, y + oy, z + oz)
 
-    steel = _m(blade, name + "_Steel", (0.78, 0.80, 0.85), metallic=1.0, roughness=0.2)
-    metal = _m(guard, name + "_Guard", (0.70, 0.50, 0.20), metallic=0.9, roughness=0.3)
-    leather = _m(grip, name + "_Grip", (0.18, 0.10, 0.06), roughness=0.9)
+    steel = blade if blade is not None else make_pbr(name + "_Steel", "damascus", (0.80, 0.82, 0.86), (0.38, 0.40, 0.45),
+                                                     metallic=1.0, roughness=0.28, rough_var=0.35, normal_strength=0.8)
+    metal = guard if guard is not None else make_pbr(name + "_Guard", "hammered", (0.72, 0.52, 0.22), (0.30, 0.20, 0.07),
+                                                     metallic=0.9, roughness=0.38, rough_var=0.3, normal_strength=1.5)
+    grip_textured = grip is None
+    leather = grip if grip is not None else make_pbr(name + "_Grip", "weave", (0.50, 0.07, 0.07), (0.10, 0.015, 0.015),
+                                                     roughness=0.8, rough_var=0.2, normal_strength=2.5, tiles=(2, 3))
     if fuller is not None:
         groove = fuller
     elif glow is not None:
@@ -506,7 +760,7 @@ def sword(style="knight", blade_length=None, blade_width=None, thickness=None, g
     gs = [section((0, 0, z0 + GL * i / (len(radii) - 1)), 2 * rr, 2 * rr, axis="Z", power=2, segments=14)
           for i, rr in enumerate(radii)]
     loft(name + "_Grip", [[Vector(p) + Vector(P(0, 0, 0)) for p in s] for s in gs], leather)
-    nwr = 7
+    nwr = 0 if grip_textured else 7
     for i in range(nwr):
         torus("%s_Wrap%d" % (name, i), P(0, 0, z0 + GL * (i + 0.5) / nwr), major_radius=gr * 1.13,
               minor_radius=0.0045, mat=wrap)
@@ -555,8 +809,37 @@ def sword(style="knight", blade_length=None, blade_width=None, thickness=None, g
             pb = P(xc(tb), sy * (tt(tb) / 2 - 0.0006), zb + BL * tb)
             beam("%s_Fuller%s%d" % (name, tag, k), pa, pb, max(0.006, BW * 0.18), 0.004, groove)
 
+
+    # scabbard standing next to the sword (own object group, same height)
+    if scabbard:
+        sc_m = scabbard if scabbard is not True else make_mat(name + "_Scabbard", (0.12, 0.07, 0.05), roughness=0.75)
+        xo = GW / 2 + BW + 0.05
+        sl = BL * 1.03
+        ss = []
+        for i in range(10):
+            t = i / 9.0
+            taper = 1.0 if t < 0.85 else max(0.25, 1.0 - (t - 0.85) / 0.15 * 0.75)
+            ss.append(section((xo + CV * t * t, 0, zb - 0.02 + sl * t), BW * 1.30 * taper, TH * 2.8 * taper,
+                              axis="Z", power=1.8, segments=12))
+        loft(name + "_ScabbardBody", [[Vector(p) + Vector(P(0, 0, 0)) for p in s_] for s_ in ss], sc_m)
+        cone(name + "_Chape", P(xo + CV, 0, zb - 0.02 + sl + 0.012), radius1=BW * 0.2, radius2=BW * 0.55, depth=0.04,
+             vertices=12, mat=metal)
+        cylinder(name + "_Throat", P(xo, 0, zb - 0.005), radius=BW * 0.75, depth=0.035, vertices=16, mat=metal,
+                 scale=(1, 0.5, 1))
+        for k, tb in enumerate((0.35, 0.7)):
+            cylinder("%s_Band%d" % (name, k), P(xo + CV * tb * tb, 0, zb - 0.02 + sl * tb), radius=BW * 0.74, depth=0.02,
+                     vertices=16, mat=metal, scale=(1, 0.5, 1))
+
+    total = zb + BL
+
+    def _along(t):
+        z = t * total
+        tb = max(0.0, (z - zb) / BL) if BL > 0 else 0.0
+        return (ox + CV * tb * tb, oy, oz + z)
+
     tip_t = 1.0
     return {
+        "along": _along,
         "pommel_z": pr, "grip_z": (z0, z1), "guard_z": zg, "blade_base_z": zb, "tip": (xc(tip_t), 0, zb + BL),
         "blade_length": BL, "blade_width": BW, "total_length": zb + BL, "steel": steel, "metal": metal,
         "leather": leather,
@@ -576,14 +859,23 @@ def prepare_user_code(src):
         if isinstance(n, ast.FunctionDef) and not n.name.startswith("_")
     }
     class _FixCalls(ast.NodeTransformer):
-        """Vector(x, y, z) -> Vector((x, y, z)); same for Euler/Quaternion/Color. A very common model mistake."""
-        NAMES = {"Vector", "Euler", "Quaternion"}
+        """Vector(x, y, z) -> Vector((x, y, z)); Euler(a, b, c) -> Euler((a, b, c)); Quaternion(w, x, y, z) likewise.
+        Valid forms such as Euler((a, b, c), 'XYZ') or Vector((x, y, z)) are left alone."""
         def visit_Call(self, node):
             self.generic_visit(node)
-            if (isinstance(node.func, ast.Name) and node.func.id in self.NAMES
-                    and len(node.args) > 1 and not node.keywords
+            if (isinstance(node.func, ast.Name) and not node.keywords
                     and not any(isinstance(a, ast.Starred) for a in node.args)):
-                node.args = [ast.Tuple(elts=node.args, ctx=ast.Load())]
+                n = len(node.args)
+                name = node.func.id
+                is_str = lambda a: isinstance(a, ast.Constant) and isinstance(a.value, str)
+                if name == "Vector" and n in (2, 3, 4):
+                    node.args = [ast.Tuple(elts=node.args, ctx=ast.Load())]
+                elif name == "Euler" and n == 3 and not any(is_str(a) for a in node.args):
+                    node.args = [ast.Tuple(elts=node.args, ctx=ast.Load())]
+                elif name == "Euler" and n == 4 and is_str(node.args[3]):
+                    node.args = [ast.Tuple(elts=node.args[:3], ctx=ast.Load()), node.args[3]]
+                elif name == "Quaternion" and n == 4 and not any(is_str(a) for a in node.args):
+                    node.args = [ast.Tuple(elts=node.args, ctx=ast.Load())]
             return node
     tree = ast.fix_missing_locations(_FixCalls().visit(tree))
     steps, dropped = [], []
@@ -918,14 +1210,27 @@ def main():
 
         t_export = time.time()
         glb = os.path.join(out_dir, "model.glb")
-        bpy.ops.export_scene.gltf(
-            filepath=glb,
-            export_format="GLB",
-            export_apply=True,
-            export_materials="EXPORT",
-            export_yup=True,
-            use_selection=False,
-        )
+        try:
+            # JPEG keeps the generated texture maps small inside the GLB
+            bpy.ops.export_scene.gltf(
+                filepath=glb,
+                export_format="GLB",
+                export_apply=True,
+                export_materials="EXPORT",
+                export_yup=True,
+                use_selection=False,
+                export_image_format="JPEG",
+                export_jpeg_quality=85,
+            )
+        except TypeError:
+            bpy.ops.export_scene.gltf(
+                filepath=glb,
+                export_format="GLB",
+                export_apply=True,
+                export_materials="EXPORT",
+                export_yup=True,
+                use_selection=False,
+            )
         RESULT["exportMs"] = int((time.time() - t_export) * 1000)
         log("[perf] script %.1fs, GLB export %.1fs, %d objects" % (
             RESULT.get("scriptMs", 0) / 1000.0, RESULT["exportMs"] / 1000.0, len(objs)))
