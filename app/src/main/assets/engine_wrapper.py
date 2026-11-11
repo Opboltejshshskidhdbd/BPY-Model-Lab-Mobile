@@ -292,6 +292,205 @@ def loft(name, sections, mat=None, caps=True, smooth=True):
     bpy.context.scene.collection.objects.link(obj)
     return obj
 
+
+# ======================================================================================
+# ORGANIC / GENERAL TOOLKIT: curves, tubes along a path, smoothing, mirroring, prisms.
+# These are what sculpted models are made of (smooth variable-width tubes and rounded volumes), not boxes.
+# ======================================================================================
+
+def catmull(points, samples=6):
+    """Smooth path through the given points (Catmull-Rom). Returns a list of Vectors (samples points per span)."""
+    p = [Vector(q) for q in points]
+    if len(p) < 3 or samples < 2:
+        return p
+    ext = [p[0] * 2 - p[1]] + p + [p[-1] * 2 - p[-2]]
+    out = []
+    for i in range(1, len(ext) - 2):
+        p0, p1, p2, p3 = ext[i - 1], ext[i], ext[i + 1], ext[i + 2]
+        for s in range(samples):
+            t = s / float(samples)
+            t2, t3 = t * t, t * t * t
+            out.append(((p1 * 2) + (p2 - p0) * t + (p0 * 2 - p1 * 5 + p2 * 4 - p3) * t2 + (p1 * 3 - p0 - p2 * 3 + p3) * t3) * 0.5)
+    out.append(p[-1])
+    return out
+
+
+def sweep(name, path, radii, mat=None, segments=16, power=2.0, aspect=1.0, caps=True, samples=6, smooth=True):
+    """Variable-width solid tube along a smooth path: necks, tails, limbs, horns, branches, tentacles, hoses, pipes.
+    path = list of (x, y, z) points (smoothed automatically). radii = list of radii spread evenly along the path
+    (a number, or (width_radius, height_radius) tuples); aspect stretches the second radius; power 2 round, 3-4 squarish."""
+    pts = catmull(path, samples) if len(path) >= 3 else [Vector(q) for q in path]
+    n = len(pts)
+    if n < 2:
+        raise ValueError("sweep needs at least two path points")
+    rr = list(radii) if isinstance(radii, (list, tuple)) else [radii]
+
+    def rad(t):
+        if len(rr) == 1:
+            r = rr[0]
+        else:
+            f = t * (len(rr) - 1)
+            i = min(int(f), len(rr) - 2)
+            u = f - i
+            a, b = rr[i], rr[i + 1]
+            if isinstance(a, (list, tuple)):
+                r = (a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u)
+            else:
+                r = a + (b - a) * u
+        return (r[0], r[1]) if isinstance(r, (list, tuple)) else (r, r)
+
+    tangents = []
+    for i in range(n):
+        a = pts[max(i - 1, 0)]
+        b = pts[min(i + 1, n - 1)]
+        d = b - a
+        tangents.append(d.normalized() if d.length > 1e-9 else Vector((0, 0, 1)))
+    up = Vector((0, 0, 1))
+    if abs(tangents[0].dot(up)) > 0.95:
+        up = Vector((1, 0, 0))
+    nrm = tangents[0].cross(up).normalized()
+    e = 2.0 / max(power, 0.2)
+    sections = []
+    for i in range(n):
+        t = tangents[i]
+        nrm = (nrm - t * nrm.dot(t))
+        nrm = nrm.normalized() if nrm.length > 1e-9 else t.cross(Vector((0, 1, 0))).normalized()
+        bi = t.cross(nrm).normalized()
+        rx, ry = rad(i / float(n - 1))
+        sec = []
+        for k in range(segments):
+            ang = tau * k / segments
+            c, s = cos(ang), sin(ang)
+            ex = (abs(c) ** e) * (1.0 if c >= 0 else -1.0)
+            ey = (abs(s) ** e) * (1.0 if s >= 0 else -1.0)
+            sec.append(pts[i] + nrm * (ex * rx) + bi * (ey * ry * aspect))
+        sections.append(sec)
+    return loft(name, sections, mat, caps=caps, smooth=smooth)
+
+
+def subsurf(obj, levels=1, smooth=True):
+    """Round off a low-poly block-out into smooth organic form (modifier, applied when the GLB is exported). levels 1-2."""
+    md = obj.modifiers.new("Subsurf", "SUBSURF")
+    md.levels = int(levels)
+    md.render_levels = int(levels)
+    if smooth:
+        for p in obj.data.polygons:
+            p.use_smooth = True
+    return obj
+
+
+def bevel(obj, width=0.01, segments=2):
+    """Soften hard edges of any object (modifier applied at export): the single biggest realism boost for hard surfaces."""
+    md = obj.modifiers.new("Bevel", "BEVEL")
+    md.width = float(width)
+    md.segments = int(segments)
+    try:
+        md.limit_method = "ANGLE"
+    except Exception:
+        pass
+    return obj
+
+
+def jitter(obj, amount=0.03, seed=1):
+    """Randomly displace the vertices of a mesh (rocks, bark, rough ground, clay). Use on ico spheres or cubes with subdivisions."""
+    rng = random.Random(seed)
+    for v in obj.data.vertices:
+        v.co.x += (rng.random() - 0.5) * 2 * amount
+        v.co.y += (rng.random() - 0.5) * 2 * amount
+        v.co.z += (rng.random() - 0.5) * 2 * amount
+    obj.data.update()
+    return obj
+
+
+def _rotm(rot):
+    rx, ry, rz = [float(a) for a in rot]
+    cx, sx, cy, sy, cz, sz = cos(rx), sin(rx), cos(ry), sin(ry), cos(rz), sin(rz)
+    return [[cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+            [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+            [-sy, cy * sx, cy * cx]]
+
+
+def mirror_x(obj, name=None, center_x=0.0):
+    """Return a mirrored copy of obj across the plane x = center_x (default the YZ plane x = 0), same material.
+    Build one side of anything symmetric (limbs, wings, horns, ears, legs) and mirror it; centre the model on X=0."""
+    me = obj.data
+    R = _rotm(obj.rotation_euler)
+    s = obj.scale
+    loc = obj.location
+    verts = []
+    for v in me.vertices:
+        c = (v.co.x * s[0], v.co.y * s[1], v.co.z * s[2])
+        w = [R[0][0] * c[0] + R[0][1] * c[1] + R[0][2] * c[2] + loc[0],
+             R[1][0] * c[0] + R[1][1] * c[1] + R[1][2] * c[2] + loc[1],
+             R[2][0] * c[0] + R[2][1] * c[1] + R[2][2] * c[2] + loc[2]]
+        verts.append((2.0 * center_x - w[0], w[1], w[2]))
+    faces = [list(reversed([i for i in p.vertices])) for p in me.polygons]
+    new_me = bpy.data.meshes.new((name or obj.name) + "_mesh")
+    new_me.from_pydata(verts, [], faces)
+    new_me.update()
+    try:
+        if me.uv_layers and len(me.uv_layers) > 0:
+            src = me.uv_layers[0].data
+            flat = []
+            for p in me.polygons:
+                uvs = [(src[li].uv[0], src[li].uv[1]) for li in range(p.loop_start, p.loop_start + p.loop_total)]
+                for u in reversed(uvs):
+                    flat += [u[0], u[1]]
+            layer = new_me.uv_layers.new(name="UVMap")
+            layer.data.foreach_set("uv", flat)
+    except Exception:
+        pass
+    for m in me.materials:
+        new_me.materials.append(m)
+    for p, q in zip(me.polygons, new_me.polygons):
+        q.use_smooth = p.use_smooth
+    o = bpy.data.objects.new(name or (obj.name + "_mirror"), new_me)
+    bpy.context.scene.collection.objects.link(o)
+    return o
+
+
+def prism(name, outline, depth, mat=None, loc=(0, 0, 0), rot=None):
+    """Solid plate: extrude a 2D outline [(x, y), ...] (counter-clockwise) by depth along Z. Armour plates, signs, blades, fins, wings."""
+    pts = [(float(x), float(y)) for x, y in outline]
+    n = len(pts)
+    h = depth / 2.0
+    verts = [(x, y, -h) for x, y in pts] + [(x, y, h) for x, y in pts]
+    faces = [list(range(n - 1, -1, -1)), list(range(n, 2 * n))]
+    for i in range(n):
+        j = (i + 1) % n
+        faces.append([i, j, n + j, n + i])
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(verts, [], faces)
+    me.update()
+    try:
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        dx, dy = (max(xs) - min(xs)) or 1.0, (max(ys) - min(ys)) or 1.0
+        per = [math.hypot(pts[(i + 1) % n][0] - pts[i][0], pts[(i + 1) % n][1] - pts[i][1]) for i in range(n)]
+        total = sum(per) or 1.0
+        uvs = []
+        for ring in (list(reversed(pts)), pts):
+            for x, y in ring:
+                uvs.append(((x - min(xs)) / dx, (y - min(ys)) / dy))
+        acc = 0.0
+        for i in range(n):
+            u0, u1 = acc / total, (acc + per[i]) / total
+            acc += per[i]
+            uvs += [(u0, 0.0), (u1, 0.0), (u1, 1.0), (u0, 1.0)]
+        layer = me.uv_layers.new(name="UVMap")
+        layer.data.foreach_set("uv", [c for uv in uvs for c in uv])
+    except Exception:
+        pass
+    obj = bpy.data.objects.new(name, me)
+    obj.location = loc
+    if rot is not None:
+        obj.rotation_euler = rot
+    if mat is not None:
+        me.materials.append(mat)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
 # ======================================================================================
 # PROCEDURAL PBR TEXTURES (numpy). Real models get their realism from texture maps (normal, roughness, colour),
 # not from polygon count. make_pbr builds all maps from one generated height field at runtime, so nothing is
@@ -435,7 +634,8 @@ def make_pbr(name, kind="bumps", color=(0.5, 0.5, 0.5), color2=None, metallic=0.
     """Material with generated colour, normal and roughness maps from one height field.
     kind: leather | brushed | hammered | damascus | scales | wood | stone | weave | carbon | tread | panels | flake | bumps.
     tiles=(u, v) repeats the pattern; rotate=True turns the pattern 90 degrees (stripes along the other axis).
-    Needs UVs: every helper (cube, cylinder, cone, uv_sphere, torus, loft) provides them."""
+    color alone = plain colour with normal + roughness relief; color + color2 = patterned colour map too.
+    Needs UVs: every helper (cube, cylinder, cone, uv_sphere, torus, loft, sweep, prism) provides them."""
     existing = bpy.data.materials.get(name)
     if existing is not None:
         return existing
@@ -471,8 +671,12 @@ def make_pbr(name, kind="bumps", color=(0.5, 0.5, 0.5), color2=None, metallic=0.
             n.location = (x, y)
             return n
 
-        t_alb = tex(_put_image(name + "_albedo", albedo, True), -700, 300)
-        nt.links.new(t_alb.outputs["Color"], bsdf.inputs["Base Color"])
+        # Plain colour stays a plain Base Color value (always right even if a texture fails to export);
+        # an albedo map is only generated when a second colour asks for a pattern.
+        bsdf.inputs["Base Color"].default_value = (float(color[0]), float(color[1]), float(color[2]), 1.0)
+        if color2 is not None:
+            t_alb = tex(_put_image(name + "_albedo", albedo, True), -700, 300)
+            nt.links.new(t_alb.outputs["Color"], bsdf.inputs["Base Color"])
         t_rgh = tex(_put_image(name + "_rough", rough3, False), -700, 0)
         nt.links.new(t_rgh.outputs["Color"], bsdf.inputs["Roughness"])
         t_nrm = tex(_put_image(name + "_normal", normal, False), -1000, -300)
@@ -496,354 +700,6 @@ def make_pbr(name, kind="bumps", color=(0.5, 0.5, 0.5), color2=None, metallic=0.
         return make_mat(name, color, metallic=metallic, roughness=roughness, emission=emission,
                         emission_strength=emission_strength)
 
-
-
-
-# ======================================================================================
-# VERIFIED GENERATORS: complete, correctly proportioned models. The AI chooses parameters
-# and then adds extra detail around the returned anchors. Z is up, ground is Z=0.
-# ======================================================================================
-
-def _m(given, name, color, **kw):
-    return given if given is not None else make_mat(name, color, **kw)
-
-
-def car(length=4.4, width=1.8, height=1.3, wheel_radius=0.34, style="sport", body=None,
-        glass=None, chrome=None, tire=None, name="Car", loc=(0, 0, 0),
-        stripes=None, spoiler=False, hood_scoop=False, flares=False, interior=True, spokes=5,
-        splitter=False, diffuser=False, exhausts=2):
-    """Complete car. Length along X (front = +X), width along Y, Z up, wheels on Z=0.
-    style: sport | muscle | sedan | suv. body = paint material (make_mat).
-    Options that are placed correctly for you: stripes (True for white, or a make_mat material: two racing stripes
-    over hood, roof and trunk), spoiler, hood_scoop, flares (wheel-arch lips), interior (seats, dash, steering
-    wheel visible through semi-transparent glass), spokes (spoke count of the wheels), splitter, diffuser,
-    exhausts (2 or 4 tips).
-    The returned dict has info["at"](u, v, w): world position on the car without guessing axes, where u runs from
-    -1 (rear) to +1 (front), v from -1 (left) to +1 (right) and w from 0 (ground) to 1 (roof)."""
-    L, W, H = float(length), float(width), float(height)
-    r = float(wheel_radius)
-    ox, oy, oz = loc
-    P = lambda x, y, z: (x + ox, y + oy, z + oz)
-    preset = {
-        "sport": (0.45, 0.28, 0.66),
-        "muscle": (0.50, 0.30, 0.68),
-        "sedan": (0.50, 0.22, 0.74),
-        "suv": (0.54, 0.16, 0.86),
-    }.get(style, (0.47, 0.26, 0.68))
-    belt_f, t0, t1 = preset
-    c = max(0.12, r * 0.45)
-    hb = max(belt_f * H, c + 0.34)
-    if H < hb + 0.25:
-        H = hb + 0.25
-
-    paint = _m(body, name + "_Paint", (0.75, 0.05, 0.06), metallic=0.5, roughness=0.25)
-    if glass is not None:
-        glass_m = glass
-    elif interior:
-        glass_m = make_mat(name + "_Glass", (0.08, 0.12, 0.16), metallic=0.2, roughness=0.05, alpha=0.35)
-    else:
-        glass_m = make_mat(name + "_Glass", (0.05, 0.08, 0.12), metallic=0.3, roughness=0.05)
-    chrome_m = _m(chrome, name + "_Chrome", (0.85, 0.87, 0.9), metallic=1.0, roughness=0.12)
-    tire_m = tire if tire is not None else make_pbr(name + "_Tire", "tread", (0.10, 0.10, 0.10), (0.03, 0.03, 0.03),
-                                                    roughness=0.9, rough_var=0.2, normal_strength=2.5, tiles=(3, 1))
-    dark_m = make_mat(name + "_Dark", (0.02, 0.02, 0.025), roughness=0.6)
-    lamp_m = make_mat(name + "_Headlamp", (1.0, 0.95, 0.8), emission=(1.0, 0.9, 0.6), emission_strength=3.0)
-    tail_m = make_mat(name + "_Taillamp", (0.9, 0.02, 0.02), emission=(1.0, 0.0, 0.0), emission_strength=2.5)
-
-    xs = lambda t: -L / 2 + t * L
-
-    # --- lower body (one smooth closed solid, rear to front)
-    ts = [0.0, 0.03, 0.10, 0.22, 0.50, 0.78, 0.92, 0.98, 1.0]
-    wf = [0.82, 0.95, 1.0, 1.0, 1.0, 1.0, 0.97, 0.92, 0.80]
-    zb = [c + 0.12, c + 0.04, c, c, c, c, c + 0.03, c + 0.08, c + 0.14]
-    zt = [hb - 0.12, hb - 0.02, hb + 0.02, hb + 0.03, hb + 0.02, hb - 0.05, hb - 0.08, hb - 0.14, hb - 0.22]
-    secs = [section((xs(t), 0, (b + tp) / 2), W * w, tp - b, axis="X", power=4, segments=20)
-            for t, w, b, tp in zip(ts, wf, zb, zt)]
-    loft(name + "_Body", [[Vector(p) + Vector(P(0, 0, 0)) for p in s] for s in secs], paint)
-
-    # --- cabin (glass) and roof (paint)
-    R = H - hb
-    cab = [(t0, 0.74, 0.12), (t0 + 0.07, 0.68, 0.80), (t0 + 0.16, 0.64, 1.0),
-           (t1 - 0.10, 0.64, 1.0), (t1 - 0.03, 0.70, 0.55), (t1, 0.74, 0.10)]
-    csecs = []
-    for t, w, f in cab:
-        top = hb + f * R
-        bot = hb - 0.04
-        csecs.append(section((xs(t), 0, (bot + top) / 2), W * w, top - bot, axis="X", power=3, segments=16))
-    loft(name + "_Cabin", [[Vector(p) + Vector(P(0, 0, 0)) for p in s] for s in csecs], glass_m)
-    rsecs = []
-    for t, w, f in cab[1:5]:
-        top = hb + f * R + 0.012
-        rsecs.append(section((xs(t), 0, top - 0.02), W * w * 0.94, 0.04, axis="X", power=3, segments=16))
-    loft(name + "_Roof", [[Vector(p) + Vector(P(0, 0, 0)) for p in s] for s in rsecs], paint)
-
-    # --- underbody filler
-    cube(name + "_Underbody", P(0, 0, c + 0.05), (L * 0.80, W * 0.80, 0.08), dark_m)
-
-    # --- wheels
-    tw = max(0.18, r * 0.62)
-    yc = W / 2 - tw / 2 - 0.005
-    fx, rx = 0.30 * L, -0.29 * L
-    wheels = []
-    for ax_name, wx in (("F", fx), ("R", rx)):
-        for sy in (-1, 1):
-            side = "L" if sy < 0 else "R"
-            tag = "%s_%s%s" % (name, ax_name, side)
-            cylinder(tag + "_Arch", P(wx, sy * (yc - 0.006), r + 0.05), radius=r + 0.05, depth=tw + 0.03,
-                     vertices=28, mat=dark_m, rot=(pi / 2, 0, 0))
-            cylinder(tag + "_Tire", P(wx, sy * yc, r), radius=r, depth=tw, vertices=28, mat=tire_m,
-                     rot=(pi / 2, 0, 0))
-            cylinder(tag + "_Rim", P(wx, sy * yc, r), radius=r * 0.66, depth=tw + 0.02, vertices=28,
-                     mat=chrome_m, rot=(pi / 2, 0, 0))
-            yf = sy * (yc + (tw + 0.02) / 2 + 0.004)
-            cylinder(tag + "_Hub", P(wx, yf, r), radius=r * 0.2, depth=0.03, vertices=16, mat=dark_m,
-                     rot=(pi / 2, 0, 0))
-            for k in range(max(3, int(spokes))):
-                a = tau * k / max(3, int(spokes)) + 0.3
-                beam("%s_Spoke%d" % (tag, k), P(wx, yf, r),
-                     P(wx + cos(a) * r * 0.6, yf, r + sin(a) * r * 0.6), 0.035, 0.02, dark_m)
-            wheels.append((wx, sy * yc, r))
-            if flares:
-                torus(tag + "_Flare", P(wx, sy * (W / 2 + 0.004), r), major_radius=r + 0.075, minor_radius=0.045,
-                      mat=paint, rot=(pi / 2, 0, 0))
-
-    # --- lights, bumpers, grille
-    for sy in (-1, 1):
-        s = "L" if sy < 0 else "R"
-        uv_sphere("%s_Headlight%s" % (name, s), P(L / 2 - 0.14, sy * 0.30 * W, hb - 0.13), radius=0.085,
-                  mat=lamp_m, scale=(0.7, 1.3, 0.8))
-        cube("%s_Taillight%s" % (name, s), P(-L / 2 + 0.03, sy * 0.33 * W, hb - 0.10), (0.05, 0.30, 0.07), tail_m)
-    cube(name + "_FrontBumper", P(L / 2 - 0.015, 0, c + 0.10), (0.07, W * 0.84, 0.09), chrome_m, bevel=0.01)
-    cube(name + "_RearBumper", P(-L / 2 + 0.015, 0, c + 0.10), (0.07, W * 0.84, 0.09), chrome_m, bevel=0.01)
-    cube(name + "_Grille", P(L / 2 - 0.005, 0, hb - 0.20), (0.03, W * 0.40, 0.07), dark_m)
-
-    # --- exhaust tips, splitter, diffuser
-    ex_y = [0.30] if int(exhausts) <= 1 else ([0.26, 0.34] if int(exhausts) == 2 else [0.18, 0.28, 0.38])
-    if int(exhausts) == 2:
-        ex_y = [0.30]
-    for yy in ex_y:
-        for sy in (-1, 1):
-            limb("%s_Exhaust%s%s" % (name, "L" if sy < 0 else "R", int(yy * 100)),
-                 P(-L / 2 + 0.05, sy * yy * W, c + 0.10), P(-L / 2 - 0.08, sy * yy * W, c + 0.10), 0.04, 0.04, chrome_m)
-    if splitter:
-        cube(name + "_Splitter", P(L / 2 - 0.10, 0, c + 0.03), (0.34, W * 0.90, 0.035), dark_m, bevel=0.01)
-    if diffuser:
-        cube(name + "_Diffuser", P(-L / 2 + 0.12, 0, c + 0.06), (0.36, W * 0.62, 0.06), dark_m, bevel=0.01)
-        for k in range(5):
-            cube("%s_DiffuserFin%d" % (name, k), P(-L / 2 + 0.10, (k - 2) * W * 0.12, c + 0.14), (0.30, 0.015, 0.14), dark_m)
-
-    # --- doors, handles, mirrors
-    xa, xb = xs(t0 + 0.08), xs(t1 - 0.08)
-    for sy in (-1, 1):
-        s = "L" if sy < 0 else "R"
-        ym = sy * (W / 2 + 0.002)
-        zline = (c + 0.10 + hb - 0.06) / 2
-        for k, xl in enumerate((xa, xb)):
-            cube("%s_DoorLine%s%d" % (name, s, k), P(xl, ym, zline), (0.012, 0.012, hb - c - 0.18), dark_m)
-        cube("%s_Handle%s" % (name, s), P(xs(t0 + 0.30 * (t1 - t0)), sy * (W / 2 + 0.006), hb - 0.07),
-             (0.14, 0.02, 0.025), chrome_m)
-        xm = xs(t1 - 0.04)
-        beam("%s_MirrorArm%s" % (name, s), P(xm, sy * 0.34 * W, hb + 0.05), P(xm, sy * (0.35 * W + 0.10), hb + 0.07),
-             0.025, 0.02, dark_m)
-        cube("%s_Mirror%s" % (name, s), P(xm, sy * (0.35 * W + 0.13), hb + 0.07), (0.08, 0.14, 0.10), paint, bevel=0.01)
-
-
-    # --- interior visible through the glass
-    if interior:
-        seat_m = make_pbr(name + "_Seat", "leather", (0.12, 0.10, 0.10), (0.03, 0.02, 0.02),
-                          roughness=0.55, rough_var=0.25, normal_strength=1.5, tiles=(2, 2))
-        xseat = xs(t0 + 0.40 * (t1 - t0))
-        for sy in (-1, 1):
-            s = "L" if sy < 0 else "R"
-            cube("%s_SeatBase%s" % (name, s), P(xseat, sy * 0.22 * W, c + 0.30), (0.48, 0.42, 0.12), seat_m, bevel=0.02)
-            cube("%s_SeatBack%s" % (name, s), P(xseat - 0.22, sy * 0.22 * W, c + 0.58), (0.10, 0.42, 0.55), seat_m, bevel=0.02)
-            cube("%s_Headrest%s" % (name, s), P(xseat - 0.22, sy * 0.22 * W, c + 0.92), (0.09, 0.22, 0.14), seat_m, bevel=0.02)
-        cube(name + "_Dash", P(xs(t1 - 0.07), 0, hb + 0.0), (0.14, W * 0.62, 0.20), seat_m, bevel=0.02)
-        torus(name + "_SteeringWheel", P(xs(t1 - 0.17), -0.22 * W, hb + 0.04), major_radius=0.17, minor_radius=0.02,
-              mat=dark_m, rot=(0, pi / 2 * 0.75, 0))
-        cube(name + "_Console", P(xseat, 0, c + 0.34), (0.55, 0.14, 0.16), dark_m, bevel=0.02)
-
-    # --- racing stripes (hood, roof, trunk)
-    if stripes:
-        stripe_m = stripes if stripes is not True else make_mat(name + "_Stripe", (0.95, 0.95, 0.95), roughness=0.3)
-        roof_z = hb + R + 0.022
-        for sy in (-1, 1):
-            y = sy * 0.12
-            s = "L" if sy < 0 else "R"
-            pts_hood = [(xs(t1 - 0.02), hb - 0.045), (xs(0.84), hb - 0.065), (xs(0.92), hb - 0.075), (xs(0.965), hb - 0.125)]
-            for k in range(len(pts_hood) - 1):
-                (xa_, za_), (xb_, zb_) = pts_hood[k], pts_hood[k + 1]
-                beam("%s_StripeHood%s%d" % (name, s, k), P(xa_, y, za_ + 0.012), P(xb_, y, zb_ + 0.012), 0.012, 0.13, stripe_m)
-            beam("%s_StripeRoof%s" % (name, s), P(xs(t0 + 0.16), y, roof_z), P(xs(t1 - 0.10), y, roof_z), 0.012, 0.13, stripe_m)
-            pts_trunk = [(xs(0.05), hb - 0.015), (xs(0.10), hb + 0.025), (xs(0.22), hb + 0.04), (xs(t0), hb + 0.04)]
-            for k in range(len(pts_trunk) - 1):
-                (xa_, za_), (xb_, zb_) = pts_trunk[k], pts_trunk[k + 1]
-                beam("%s_StripeTrunk%s%d" % (name, s, k), P(xa_, y, za_ + 0.012), P(xb_, y, zb_ + 0.012), 0.012, 0.13, stripe_m)
-
-    # --- spoiler and hood scoop
-    if spoiler:
-        xsp = -L / 2 + 0.22
-        for sy in (-1, 1):
-            limb("%s_SpoilerPost%s" % (name, "L" if sy < 0 else "R"), P(xsp, sy * 0.30 * W, hb - 0.01),
-                 P(xsp, sy * 0.30 * W, hb + 0.22), 0.025, 0.025, dark_m)
-        cube(name + "_SpoilerWing", P(xsp, 0, hb + 0.24), (0.30, W * 0.80, 0.035), paint, bevel=0.01)
-    if hood_scoop:
-        xsc = xs(0.82)
-        cube(name + "_Scoop", P(xsc, 0, hb - 0.02), (0.55, 0.36, 0.10), paint, bevel=0.015)
-        cube(name + "_ScoopIntake", P(xsc + 0.28, 0, hb - 0.02), (0.03, 0.28, 0.07), dark_m)
-
-    def _at(u, v, w):
-        return (ox + u * L / 2, oy + v * W / 2, oz + w * H)
-
-    return {
-        "at": _at, "forward_axis": "+X", "up_axis": "+Z",
-        "length": L, "width": W, "height": H, "belt_z": hb, "roof_z": H, "ground_clearance": c,
-        "front_x": L / 2, "rear_x": -L / 2, "hood_x": (xs(t1), L / 2), "trunk_x": (-L / 2, xs(t0)),
-        "wheel_centers": wheels, "paint": paint, "chrome": chrome_m, "dark": dark_m,
-    }
-
-
-def sword(style="knight", blade_length=None, blade_width=None, thickness=None, guard_width=None,
-          grip_length=None, curve=None, blade=None, guard=None, grip=None, fuller=None,
-          name="Sword", loc=(0, 0, 0), glow=None, gem=None, scabbard=None):
-    """Complete sword standing on Z (pommel at bottom, tip up). style: knight | katana | greatsword | scimitar.
-    Any size argument overrides the style preset. Materials come from make_mat (blade, guard, grip, fuller).
-    glow=(r, g, b) makes the fuller a glowing inlay; gem=(r, g, b) sets glowing gems on the pommel and guard;
-    scabbard=True (or a make_mat material) adds a matching scabbard standing beside the sword.
-    The returned dict has info["along"](t): point on the sword centre line, t=0 pommel .. t=1 tip."""
-    presets = {
-        "knight": (0.95, 0.08, 0.022, 0.26, 0.22, 0.0, "bar"),
-        "katana": (0.72, 0.034, 0.009, 0.08, 0.26, 0.05, "disc"),
-        "greatsword": (1.4, 0.13, 0.03, 0.42, 0.38, 0.0, "bar"),
-        "scimitar": (0.8, 0.07, 0.016, 0.20, 0.18, 0.12, "bar"),
-    }
-    bl0, bw0, th0, gw0, gl0, cv0, gstyle = presets.get(style, presets["knight"])
-    BL = blade_length if blade_length is not None else bl0
-    BW = blade_width if blade_width is not None else bw0
-    TH = thickness if thickness is not None else th0
-    GW = guard_width if guard_width is not None else gw0
-    GL = grip_length if grip_length is not None else gl0
-    CV = curve if curve is not None else cv0
-    ox, oy, oz = loc
-    P = lambda x, y, z: (x + ox, y + oy, z + oz)
-
-    steel = blade if blade is not None else make_pbr(name + "_Steel", "damascus", (0.80, 0.82, 0.86), (0.38, 0.40, 0.45),
-                                                     metallic=1.0, roughness=0.28, rough_var=0.35, normal_strength=0.8)
-    metal = guard if guard is not None else make_pbr(name + "_Guard", "hammered", (0.72, 0.52, 0.22), (0.30, 0.20, 0.07),
-                                                     metallic=0.9, roughness=0.38, rough_var=0.3, normal_strength=1.5)
-    grip_textured = grip is None
-    leather = grip if grip is not None else make_pbr(name + "_Grip", "weave", (0.50, 0.07, 0.07), (0.10, 0.015, 0.015),
-                                                     roughness=0.8, rough_var=0.2, normal_strength=2.5, tiles=(2, 3))
-    if fuller is not None:
-        groove = fuller
-    elif glow is not None:
-        groove = make_mat(name + "_Fuller", glow, roughness=0.2, emission=glow, emission_strength=4.0)
-    else:
-        groove = make_mat(name + "_Fuller", (0.33, 0.35, 0.40), metallic=0.9, roughness=0.5)
-    gem_m = make_mat(name + "_Gem", gem, roughness=0.1, emission=gem, emission_strength=2.5) if gem is not None else None
-    wrap = make_mat(name + "_Wrap", (0.08, 0.05, 0.03), roughness=0.95)
-
-    pr = max(0.035, GL * 0.2)
-    uv_sphere(name + "_Pommel", P(0, 0, pr), radius=pr, mat=metal, scale=(1, 1, 0.9))
-    if gem_m is not None:
-        uv_sphere(name + "_PommelGem", P(0, pr * 0.78, pr), radius=pr * 0.38, mat=gem_m)
-        uv_sphere(name + "_PommelGemB", P(0, -pr * 0.78, pr), radius=pr * 0.38, mat=gem_m)
-    z0 = pr * 1.7
-    z1 = z0 + GL
-    gt = 0.03
-    zg = z1 + gt / 2
-    zb = z1 + gt
-    gr = max(0.016, TH * 0.9 + 0.008) if style != "greatsword" else 0.024
-
-    # grip: smooth solid + wraps
-    radii = [gr, gr * 1.15, gr, gr * 1.15, gr * 0.95, gr * 1.05]
-    gs = [section((0, 0, z0 + GL * i / (len(radii) - 1)), 2 * rr, 2 * rr, axis="Z", power=2, segments=14)
-          for i, rr in enumerate(radii)]
-    loft(name + "_Grip", [[Vector(p) + Vector(P(0, 0, 0)) for p in s] for s in gs], leather)
-    nwr = 0 if grip_textured else 7
-    for i in range(nwr):
-        torus("%s_Wrap%d" % (name, i), P(0, 0, z0 + GL * (i + 0.5) / nwr), major_radius=gr * 1.13,
-              minor_radius=0.0045, mat=wrap)
-
-    # guard
-    if gstyle == "disc":
-        cylinder(name + "_Tsuba", P(0, 0, zg), radius=GW / 2 + 0.01, depth=0.008, vertices=32, mat=metal)
-        cylinder(name + "_Habaki", P(0, 0, zb + 0.015), radius=BW * 0.62, depth=0.04, vertices=20, mat=metal,
-                 scale=(1, 0.4, 1))
-    else:
-        beam(name + "_Crossguard", P(-GW / 2, 0, zg), P(GW / 2, 0, zg), 0.03, 0.04, metal)
-        uv_sphere(name + "_GuardBoss", P(0, 0, zg), radius=0.03, mat=gem_m if gem_m is not None else metal)
-        for sx in (-1, 1):
-            tag = "L" if sx < 0 else "R"
-            uv_sphere("%s_Finial%s" % (name, tag), P(sx * GW / 2, 0, zg), radius=0.022, mat=metal)
-            cone("%s_Quillon%s" % (name, tag), P(sx * GW / 2, 0, zg + 0.045), radius1=0.016, radius2=0.0,
-                 depth=0.07, vertices=12, mat=metal)
-
-    # blade: one tapered lens-section solid, optionally curved
-    N = 14
-
-    def taper(t, floor):
-        return 1.0 if t < 0.85 else max(floor, ((1 - t) / 0.15) ** 0.5)
-
-    def wt(t):
-        return BW * (1 - 0.28 * t) * taper(t, 0.04)
-
-    def tt(t):
-        return TH * (1 - 0.45 * t) * taper(t, 0.15)
-
-    def xc(t):
-        return CV * t * t
-
-    bs = [section((xc(i / (N - 1)), 0, zb + BL * i / (N - 1)), wt(i / (N - 1)), tt(i / (N - 1)),
-                  axis="Z", power=1.5, segments=12) for i in range(N)]
-    loft(name + "_Blade", [[Vector(p) + Vector(P(0, 0, 0)) for p in s] for s in bs], steel)
-
-    # fuller: raised inlay on both faces
-    nseg = 6
-    for sy in (-1, 1):
-        tag = "A" if sy < 0 else "B"
-        for k in range(nseg):
-            ta = 0.05 + 0.67 * k / nseg
-            tb = 0.05 + 0.67 * (k + 1) / nseg
-            pa = P(xc(ta), sy * (tt(ta) / 2 - 0.0006), zb + BL * ta)
-            pb = P(xc(tb), sy * (tt(tb) / 2 - 0.0006), zb + BL * tb)
-            beam("%s_Fuller%s%d" % (name, tag, k), pa, pb, max(0.006, BW * 0.18), 0.004, groove)
-
-
-    # scabbard standing next to the sword (own object group, same height)
-    if scabbard:
-        sc_m = scabbard if scabbard is not True else make_mat(name + "_Scabbard", (0.12, 0.07, 0.05), roughness=0.75)
-        xo = GW / 2 + BW + 0.05
-        sl = BL * 1.03
-        ss = []
-        for i in range(10):
-            t = i / 9.0
-            taper = 1.0 if t < 0.85 else max(0.25, 1.0 - (t - 0.85) / 0.15 * 0.75)
-            ss.append(section((xo + CV * t * t, 0, zb - 0.02 + sl * t), BW * 1.30 * taper, TH * 2.8 * taper,
-                              axis="Z", power=1.8, segments=12))
-        loft(name + "_ScabbardBody", [[Vector(p) + Vector(P(0, 0, 0)) for p in s_] for s_ in ss], sc_m)
-        cone(name + "_Chape", P(xo + CV, 0, zb - 0.02 + sl + 0.012), radius1=BW * 0.2, radius2=BW * 0.55, depth=0.04,
-             vertices=12, mat=metal)
-        cylinder(name + "_Throat", P(xo, 0, zb - 0.005), radius=BW * 0.75, depth=0.035, vertices=16, mat=metal,
-                 scale=(1, 0.5, 1))
-        for k, tb in enumerate((0.35, 0.7)):
-            cylinder("%s_Band%d" % (name, k), P(xo + CV * tb * tb, 0, zb - 0.02 + sl * tb), radius=BW * 0.74, depth=0.02,
-                     vertices=16, mat=metal, scale=(1, 0.5, 1))
-
-    total = zb + BL
-
-    def _along(t):
-        z = t * total
-        tb = max(0.0, (z - zb) / BL) if BL > 0 else 0.0
-        return (ox + CV * tb * tb, oy, oz + z)
-
-    tip_t = 1.0
-    return {
-        "along": _along,
-        "pommel_z": pr, "grip_z": (z0, z1), "guard_z": zg, "blade_base_z": zb, "tip": (xc(tip_t), 0, zb + BL),
-        "blade_length": BL, "blade_width": BW, "total_length": zb + BL, "steel": steel, "metal": metal,
-        "leather": leather,
-    }
 '''
 
 
@@ -910,6 +766,29 @@ def alias_missing_name(ex, ns):
         return None
     ns[missing] = ns[hit]
     return (missing, hit)
+
+
+def describe_glb(path):
+    """One log line that says what the exported GLB really contains (materials, textures), so a white or flat
+    material can be traced to the export instead of guessed."""
+    import json
+    import struct
+    with open(path, "rb") as f:
+        data = f.read()
+    n = struct.unpack("<I", data[12:16])[0]
+    doc = json.loads(data[20:20 + n].decode("utf-8"))
+    mats = doc.get("materials", [])
+    parts = []
+    for m in mats[:14]:
+        pbr = m.get("pbrMetallicRoughness", {})
+        fac = [round(x, 2) for x in pbr.get("baseColorFactor", [1, 1, 1, 1])[:3]]
+        parts.append("%s(f=%s base=%s mr=%s n=%s)" % (
+            str(m.get("name", "?"))[:18], fac,
+            "tex" if "baseColorTexture" in pbr else "-",
+            "tex" if "metallicRoughnessTexture" in pbr else "-",
+            "tex" if "normalTexture" in m else "-"))
+    return "[glb] %d materials, %d images, %d textures :: %s" % (
+        len(mats), len(doc.get("images", [])), len(doc.get("textures", [])), "; ".join(parts))
 
 
 def _here():
@@ -1231,6 +1110,10 @@ def main():
                 export_yup=True,
                 use_selection=False,
             )
+        try:
+            log(describe_glb(glb))
+        except Exception as ex:
+            log("[glb] could not inspect the export: %s" % ex)
         RESULT["exportMs"] = int((time.time() - t_export) * 1000)
         log("[perf] script %.1fs, GLB export %.1fs, %d objects" % (
             RESULT.get("scriptMs", 0) / 1000.0, RESULT["exportMs"] / 1000.0, len(objs)))

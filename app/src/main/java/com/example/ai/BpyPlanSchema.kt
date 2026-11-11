@@ -24,7 +24,7 @@ Reply with ONLY one valid JSON object, no Markdown, no commentary:
     {
       "name": "blade",
       "purpose": "what this group is and where it sits",
-      "build": "cube | cylinder | cone | sphere | torus | beam | limb | ring | profile | array | path",
+      "build": "sweep (tube along a path) | loft (section rings) | profile (lathe) | prism (extruded outline) | sphere (scaled) | cylinder | cone | torus | beam | box | array",
       "material": "Steel",
       "count": 1,
       "layout": "how the parts are placed: stacked along Z, circle radius 2 with 12 items, along spine path t in 0..1, mirrored left/right",
@@ -36,7 +36,7 @@ Reply with ONLY one valid JSON object, no Markdown, no commentary:
 }
 
 Rules:
-- If the subject is a car or a sword, add a top-level "generator": "car" or "sword" with a "params" object (style, sizes, colours); the build step calls a tested generator for it and the groups then describe only the extra details to add.
+- Prefer smooth forms (sweep, loft, scaled spheres, subsurf, bevel) over boxes; use a box only where the real object is a box. Make the plan follow the proportions in the reference knowledge when it gives numbers.
 - Z is up, the model stands on Z=0, real-world metres.
 - Plan 8 to 24 groups. Describe repetition with "count" and "layout" instead of listing every part.
 - Every group that must touch another lists it in "attaches_to", and the shared points are listed in "anchors".
