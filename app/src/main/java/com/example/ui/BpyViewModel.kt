@@ -20,6 +20,8 @@ import com.example.engine.BpyEngine
 import com.example.engine.BpyTemplate
 import com.example.engine.BpyTemplates
 import com.example.engine.NativeBlenderEngine
+import com.example.neural.TripoSrEngine
+import com.example.neural.TripoSrModelStore
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -31,6 +33,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
@@ -395,6 +399,70 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         }
         _isExecuting.value = false
         _executionStatus.value = "Run Script"
+    }
+
+    /**
+     * On-device TripoSR: a picture becomes a GLB in the viewer. The model (hundreds of MB to several GB) is
+     * downloaded once, only on an unmetered connection.
+     */
+    fun generateFromImage(uri: Uri, quality: TripoSrEngine.Quality = TripoSrEngine.Quality.BALANCED) {
+        _showAiSheet.value = false
+        scriptJob = viewModelScope.launch {
+            _isExecuting.value = true
+            _canFallbackToPreview.value = false
+            val started = System.currentTimeMillis()
+            val ctx = getApplication<Application>()
+            try {
+                if (!TripoSrModelStore.isReady(ctx)) {
+                    val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+                    val metered = try {
+                        cm.isActiveNetworkMetered
+                    } catch (e: Exception) {
+                        false
+                    }
+                    if (metered) {
+                        Toast.makeText(ctx, "The model is several GB: connect to Wi-Fi first", Toast.LENGTH_LONG).show()
+                        return@launch
+                    }
+                    _executionStatus.value = "Downloading model..."
+                    TripoSrModelStore.download(ctx, preferFp16 = true) { _executionStatus.value = it }
+                }
+                _executionStatus.value = "Reading the image..."
+                val bitmap = withContext(Dispatchers.IO) {
+                    val resolver = ctx.contentResolver
+                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+                    var sample = 1
+                    while (bounds.outWidth / sample > 2048 || bounds.outHeight / sample > 2048) sample *= 2
+                    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+                    resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) }
+                        ?: throw java.io.IOException("Could not read the image")
+                }
+                val result = TripoSrEngine(ctx).generate(bitmap, quality) { _executionStatus.value = it }
+                _executionResult.value = ExecutionResult(
+                    success = true,
+                    glbBase64 = android.util.Base64.encodeToString(result.glb, android.util.Base64.NO_WRAP),
+                    vertexCount = result.vertices,
+                    faceCount = result.triangles,
+                    executionTimeMs = System.currentTimeMillis() - started,
+                    logs = result.log
+                )
+                _currentTitle.value = "Image to 3D"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                val msg = e.message ?: e.javaClass.simpleName
+                _executionResult.value = ExecutionResult(
+                    success = false,
+                    logs = listOf("Image to 3D failed: $msg"),
+                    errorMessage = msg
+                )
+                Toast.makeText(ctx, "Image to 3D failed: $msg", Toast.LENGTH_LONG).show()
+            } finally {
+                _isExecuting.value = false
+                _executionStatus.value = "Run Script"
+            }
+        }
     }
 
     fun cancelExecution() {

@@ -129,6 +129,7 @@ dependencies {
   // implementation(libs.coil.compose)
   implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
+  implementation("com.microsoft.onnxruntime:onnxruntime-android:1.27.0")
   // Uncomment to use Firestore:
   // implementation(libs.firebase.firestore)
 

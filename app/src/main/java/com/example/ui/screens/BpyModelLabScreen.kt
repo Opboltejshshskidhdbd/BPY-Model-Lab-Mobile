@@ -988,6 +988,21 @@ fun AiAssistantSheet(
                 }
             }
 
+            val pickImage = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.GetContent()
+            ) { picked: android.net.Uri? ->
+                if (picked != null) viewModel.generateFromImage(picked)
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { pickImage.launch("image/*") },
+                modifier = Modifier.fillMaxWidth(),
+                border = androidx.compose.foundation.BorderStroke(1.dp, BlenderOrange),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = BlenderOrange)
+            ) {
+                Text("Image to 3D (on-device TripoSR, beta)", color = BlenderOrange)
+            }
+
             DropdownMenu(
                 expanded = expanded,
                 onDismissRequest = { expanded = false }
