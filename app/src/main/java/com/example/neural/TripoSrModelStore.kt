@@ -110,18 +110,18 @@ object TripoSrModelStore {
         val set = choose(listRemote(), preferFp16)
         val target = dir(context)
         val free = target.usableSpace
+        val needMB = (set.totalBytes + MIN_FREE_EXTRA) / (1024 * 1024)
+        val freeMB = free / (1024 * 1024)
         if (free < set.totalBytes + MIN_FREE_EXTRA) {
             throw IOException(
-                "Not enough storage: need about %.1f GB, only %.1f GB free".format(
-                    set.totalBytes / 1e9, free / 1e9
-                )
+                "Not enough storage: need ~${needMB} MB, only ${freeMB} MB free"
             )
         }
         var doneBefore = 0L
         for (f in set.all) {
             downloadOne(f, target) { fileDone ->
                 val done = doneBefore + fileDone
-                onProgress("Downloading model %.1f / %.1f GB".format(done / 1e9, set.totalBytes / 1e9))
+                onProgress("Downloading model %.0f / %.0f MB".format(done / 1e6, set.totalBytes / 1e6))
             }
             doneBefore += f.size
         }

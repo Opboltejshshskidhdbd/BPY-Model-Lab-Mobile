@@ -402,8 +402,8 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * On-device TripoSR: a picture becomes a GLB in the viewer. The model (hundreds of MB to several GB) is
-     * downloaded once, only on an unmetered connection.
+     * On-device TripoSR: a picture becomes a GLB in the viewer. The model (~300-500 MB) is
+     * downloaded once.
      */
     fun generateFromImage(uri: Uri, quality: TripoSrEngine.Quality = TripoSrEngine.Quality.BALANCED) {
         _showAiSheet.value = false
@@ -414,16 +414,6 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
             val ctx = getApplication<Application>()
             try {
                 if (!TripoSrModelStore.isReady(ctx)) {
-                    val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
-                    val metered = try {
-                        cm.isActiveNetworkMetered
-                    } catch (e: Exception) {
-                        false
-                    }
-                    if (metered) {
-                        Toast.makeText(ctx, "The model is several GB: connect to Wi-Fi first", Toast.LENGTH_LONG).show()
-                        return@launch
-                    }
                     _executionStatus.value = "Downloading model..."
                     TripoSrModelStore.download(ctx, preferFp16 = true) { _executionStatus.value = it }
                 }
