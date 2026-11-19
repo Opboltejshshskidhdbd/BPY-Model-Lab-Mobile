@@ -65,6 +65,7 @@ fun BpyModelLabScreen(
 
     // Panels State
     val showAiSheet by viewModel.showAiSheet.collectAsState()
+    val showNeuralPanel by viewModel.showNeuralPanel.collectAsState()
     val showTemplatesDialog by viewModel.showTemplatesDialog.collectAsState()
     val showLogsDrawer by viewModel.showLogsDrawer.collectAsState()
     val showExportDialog by viewModel.showExportDialog.collectAsState()
@@ -358,6 +359,13 @@ fun BpyModelLabScreen(
     }
 
     // Panels
+    if (showNeuralPanel) {
+        NeuralModelPanel(
+            viewModel = viewModel,
+            onDismiss = { viewModel.closeNeuralPanel() }
+        )
+    }
+
     if (showAiSheet) {
         AiAssistantSheet(
             viewModel = viewModel,
@@ -995,12 +1003,20 @@ fun AiAssistantSheet(
             }
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedButton(
-                onClick = { pickImage.launch("image/*") },
+                onClick = {
+                    if (viewModel.neuralReady()) pickImage.launch("image/*") else viewModel.openNeuralPanel()
+                },
                 modifier = Modifier.fillMaxWidth(),
                 border = androidx.compose.foundation.BorderStroke(1.dp, BlenderOrange),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = BlenderOrange)
             ) {
                 Text("Image to 3D (on-device TripoSR, beta)", color = BlenderOrange)
+            }
+            androidx.compose.material3.TextButton(
+                onClick = { viewModel.openNeuralPanel() },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Manage image models (download, device check)", color = TextSecondary)
             }
 
             DropdownMenu(

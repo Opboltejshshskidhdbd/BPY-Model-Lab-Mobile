@@ -35,12 +35,21 @@ class TripoSrEngine(private val context: Context) {
         FAST(96, "Fast"), BALANCED(128, "Balanced"), HIGH(192, "High"), MAX(256, "Max (needs lots of RAM)")
     }
 
-    class Result(val glb: ByteArray, val vertices: Int, val triangles: Int, val log: List<String>)
+    class Result(
+        val glb: ByteArray,
+        val vertices: Int,
+        val triangles: Int,
+        val log: List<String>,
+        val triplaneMs: Long,
+        val gridMs: Long,
+        val totalMs: Long
+    )
 
     private val imageSize = 512
 
     suspend fun generate(
         bitmap: Bitmap,
+        installed: TripoSrModelStore.Installed,
         quality: Quality,
         threshold: Float = 25f,
         onProgress: (String) -> Unit
@@ -51,7 +60,7 @@ class TripoSrEngine(private val context: Context) {
             onProgress(line)
         }
 
-        val installed = TripoSrModelStore.installed(context) ?: throw IllegalStateException("The TripoSR model is not downloaded yet")
+        val t0 = System.currentTimeMillis()
         val radius = readRadius(installed.config)
         val env = OrtEnvironment.getEnvironment()
 
@@ -59,6 +68,7 @@ class TripoSrEngine(private val context: Context) {
         val image = prepareImage(bitmap, log)
 
         // ---- stage 1: triplane
+        val tTri = System.currentTimeMillis()
         say("Loading the image-to-triplane model (large, please wait)")
         val (triShape, triData) = createOptions().use { opts ->
             env.createSession(installed.triplane.absolutePath, opts).use { session ->
@@ -77,7 +87,9 @@ class TripoSrEngine(private val context: Context) {
         }
         System.gc()
         coroutineContext.ensureActive()
-        say("Triplane ready (shape ${triShape.joinToString("x")})")
+        val triplaneMs = System.currentTimeMillis() - tTri
+        say("Triplane ready in ${triplaneMs / 1000}s (shape ${triShape.joinToString("x")})")
+        val tGrid = System.currentTimeMillis()
 
         // ---- stage 2: nerf decoder
         val n = quality.resolution
@@ -169,8 +181,10 @@ class TripoSrEngine(private val context: Context) {
                         val k = min(chunk, vCount - cs)
                         System.arraycopy(world, cs * 3, pts, 0, k * 3)
                         val (_, c) = query(pts, k)
-                        if (c.size >= k * 3) {
-                            for (j in 0 until k * 3) colors[cs * 3 + j] = c[j].coerceIn(0f, 1f)
+                        val stride = if (k > 0) c.size / k else 0
+                        if (stride >= 3) {
+                            // the colour output may carry more than 3 channels per point: use the first three
+                            for (j in 0 until k) for (ch in 0 until 3) colors[(cs + j) * 3 + ch] = c[j * stride + ch].coerceIn(0f, 1f)
                         } else {
                             for (j in 0 until k * 3) colors[cs * 3 + j] = 0.7f
                         }
@@ -191,8 +205,10 @@ class TripoSrEngine(private val context: Context) {
 
                     say("Writing the GLB")
                     val glb = GlbWriter.write(oriented, mesh.indices, colors)
+                    val now = System.currentTimeMillis()
                     log.add("mesh: $vCount vertices, ${mesh.indices.size / 3} triangles, GLB ${glb.size / 1024} KB")
-                    Result(glb, vCount, mesh.indices.size / 3, log)
+                    log.add("timing: triplane ${triplaneMs / 1000}s, density grid + mesh ${(now - tGrid) / 1000}s, total ${(now - t0) / 1000}s")
+                    Result(glb, vCount, mesh.indices.size / 3, log, triplaneMs, now - tGrid, now - t0)
                 }
             }
         }

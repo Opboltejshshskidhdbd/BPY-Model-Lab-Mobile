@@ -20,6 +20,7 @@ import com.example.engine.BpyEngine
 import com.example.engine.BpyTemplate
 import com.example.engine.BpyTemplates
 import com.example.engine.NativeBlenderEngine
+import com.example.neural.DeviceProfile
 import com.example.neural.TripoSrEngine
 import com.example.neural.TripoSrModelStore
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -401,22 +402,149 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         _executionStatus.value = "Run Script"
     }
 
-    /**
-     * On-device TripoSR: a picture becomes a GLB in the viewer. The model (~300-500 MB) is
-     * downloaded once.
-     */
-    fun generateFromImage(uri: Uri, quality: TripoSrEngine.Quality = TripoSrEngine.Quality.BALANCED) {
+    // ---------------- on-device image to 3D (TripoSR) ----------------
+
+    class NeuralVariantUi(
+        val variant: TripoSrModelStore.Variant,
+        val installed: Boolean,
+        val active: Boolean,
+        val assessment: DeviceProfile.Assessment,
+        val recommended: Boolean
+    )
+
+    data class NeuralUi(
+        val device: DeviceProfile.Info? = null,
+        val variants: List<NeuralVariantUi> = emptyList(),
+        val quality: TripoSrEngine.Quality = TripoSrEngine.Quality.BALANCED,
+        val recommendedQuality: TripoSrEngine.Quality = TripoSrEngine.Quality.BALANCED,
+        val busy: Boolean = false,
+        val downloadingId: String? = null,
+        val status: String = "",
+        val benchmark: String? = null,
+        val lastRun: String? = null
+    )
+
+    private val _showNeuralPanel = MutableStateFlow(false)
+    val showNeuralPanel: StateFlow<Boolean> = _showNeuralPanel.asStateFlow()
+    private val _neuralUi = MutableStateFlow(NeuralUi())
+    val neuralUi: StateFlow<NeuralUi> = _neuralUi.asStateFlow()
+    private var neuralJob: Job? = null
+
+    private fun neuralPrefs() = getApplication<Application>().getSharedPreferences("neural_models", Context.MODE_PRIVATE)
+
+    fun refreshNeural() {
+        val ctx = getApplication<Application>()
+        val info = DeviceProfile.read(ctx)
+        val best = DeviceProfile.best(info)
+        val activeId = TripoSrModelStore.activeId(ctx)
+        val rec = DeviceProfile.recommendedQuality(info)
+        val saved = neuralPrefs().getString("quality", null)?.let { name ->
+            TripoSrEngine.Quality.values().firstOrNull { it.name == name }
+        }
+        val rows = TripoSrModelStore.VARIANTS.map { v ->
+            NeuralVariantUi(
+                v, TripoSrModelStore.isInstalled(ctx, v), v.id == activeId,
+                DeviceProfile.assess(info, v), best?.id == v.id
+            )
+        }
+        _neuralUi.value = _neuralUi.value.copy(
+            device = info, variants = rows, quality = saved ?: rec, recommendedQuality = rec,
+            lastRun = neuralPrefs().getString("last_run", null)
+        )
+    }
+
+    fun openNeuralPanel() {
+        refreshNeural()
+        _showAiSheet.value = false
+        _showNeuralPanel.value = true
+    }
+
+    fun closeNeuralPanel() {
+        _showNeuralPanel.value = false
+    }
+
+    /** True when at least one model is installed, so the image picker can open straight away. */
+    fun neuralReady(): Boolean = TripoSrModelStore.anyInstalled(getApplication<Application>())
+
+    fun setNeuralQuality(q: TripoSrEngine.Quality) {
+        neuralPrefs().edit().putString("quality", q.name).apply()
+        _neuralUi.value = _neuralUi.value.copy(quality = q)
+    }
+
+    fun setActiveVariant(id: String) {
+        val v = TripoSrModelStore.VARIANTS.firstOrNull { it.id == id } ?: return
+        TripoSrModelStore.setActive(getApplication<Application>(), v)
+        refreshNeural()
+    }
+
+    fun deleteVariant(id: String) {
+        val v = TripoSrModelStore.VARIANTS.firstOrNull { it.id == id } ?: return
+        TripoSrModelStore.delete(getApplication<Application>(), v)
+        refreshNeural()
+        _neuralUi.value = _neuralUi.value.copy(status = "${v.title} deleted")
+    }
+
+    fun cancelNeuralDownload() {
+        neuralJob?.cancel()
+    }
+
+    fun downloadVariant(id: String) {
+        val v = TripoSrModelStore.VARIANTS.firstOrNull { it.id == id } ?: return
+        if (neuralJob?.isActive == true) return
+        neuralJob = viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            _neuralUi.value = _neuralUi.value.copy(busy = true, downloadingId = id, status = "Starting download...")
+            try {
+                TripoSrModelStore.download(ctx, v) { msg -> _neuralUi.value = _neuralUi.value.copy(status = msg) }
+                TripoSrModelStore.setActive(ctx, v)
+                refreshNeural()
+                _neuralUi.value = _neuralUi.value.copy(status = "${v.title} is ready")
+            } catch (e: CancellationException) {
+                _neuralUi.value = _neuralUi.value.copy(status = "Download paused: tap Download to resume")
+                throw e
+            } catch (e: Throwable) {
+                _neuralUi.value = _neuralUi.value.copy(status = "Download failed: ${e.message ?: e.javaClass.simpleName}")
+            } finally {
+                _neuralUi.value = _neuralUi.value.copy(busy = false, downloadingId = null)
+            }
+        }
+    }
+
+    fun runNeuralBenchmark() {
+        if (neuralJob?.isActive == true) return
+        neuralJob = viewModelScope.launch {
+            _neuralUi.value = _neuralUi.value.copy(busy = true, status = "Testing your phone...")
+            try {
+                val r = withContext(Dispatchers.Default) { DeviceProfile.benchmark(getApplication<Application>()) }
+                val text = "CPU single thread %.1f GFLOPS; memory the app could grab right now: %d MB (test took %.1f s)"
+                    .format(r.gflops, r.memoryProbeMb, r.seconds)
+                _neuralUi.value = _neuralUi.value.copy(benchmark = text, status = "Test finished")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _neuralUi.value = _neuralUi.value.copy(status = "Test failed: ${e.message ?: e.javaClass.simpleName}")
+            } finally {
+                _neuralUi.value = _neuralUi.value.copy(busy = false)
+            }
+        }
+    }
+
+    /** Picture -> GLB with the active TripoSR model. Opens the model panel instead when no model is installed. */
+    fun generateFromImage(uri: Uri) {
+        val ctx = getApplication<Application>()
+        val model = TripoSrModelStore.active(ctx)
+        if (model == null) {
+            openNeuralPanel()
+            return
+        }
+        if (_neuralUi.value.device == null) refreshNeural()
+        val quality = _neuralUi.value.quality
         _showAiSheet.value = false
         scriptJob = viewModelScope.launch {
             _isExecuting.value = true
             _canFallbackToPreview.value = false
             val started = System.currentTimeMillis()
-            val ctx = getApplication<Application>()
             try {
-                if (!TripoSrModelStore.isReady(ctx)) {
-                    _executionStatus.value = "Downloading model..."
-                    TripoSrModelStore.download(ctx, preferFp16 = true) { _executionStatus.value = it }
-                }
                 _executionStatus.value = "Reading the image..."
                 val bitmap = withContext(Dispatchers.IO) {
                     val resolver = ctx.contentResolver
@@ -428,7 +556,11 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
                     resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) }
                         ?: throw java.io.IOException("Could not read the image")
                 }
-                val result = TripoSrEngine(ctx).generate(bitmap, quality) { _executionStatus.value = it }
+                val result = TripoSrEngine(ctx).generate(bitmap, model, quality) { _executionStatus.value = it }
+                neuralPrefs().edit().putString(
+                    "last_run",
+                    "Last run: model ${model.variantId}, ${quality.label}, triplane ${result.triplaneMs / 1000}s, total ${result.totalMs / 1000}s"
+                ).apply()
                 _executionResult.value = ExecutionResult(
                     success = true,
                     glbBase64 = android.util.Base64.encodeToString(result.glb, android.util.Base64.NO_WRAP),
