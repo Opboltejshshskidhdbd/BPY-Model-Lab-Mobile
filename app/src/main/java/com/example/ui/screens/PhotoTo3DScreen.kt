@@ -37,6 +37,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -83,6 +84,7 @@ import com.example.ui.theme.WarningAmber
 fun PhotoTo3DScreen(viewModel: BpyViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
     val neuralUi by viewModel.neuralUi.collectAsState()
+    val isExecuting by viewModel.isExecuting.collectAsState()
     var photoUri by remember { mutableStateOf<Uri?>(null) }
 
     val pickImage = rememberLauncherForActivityResult(
@@ -248,7 +250,7 @@ fun PhotoTo3DScreen(viewModel: BpyViewModel, onBack: () -> Unit) {
                             viewModel.generateFromImage(uri)
                         }
                     },
-                    enabled = anyInstalled && !viewModel.isExecuting,
+                    enabled = anyInstalled && !isExecuting,
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = BlenderOrange)
                 ) {

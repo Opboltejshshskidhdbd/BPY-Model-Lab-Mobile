@@ -121,8 +121,7 @@ fun Model3DViewer(
                     webViewHolder.toggleReferenceFigure(showReferenceDummy)
                     webViewHolder.setCameraPreset(cameraPreset)
                 }
-            },
-            modifier = Modifier.fillMaxSize()
+            }
         )
     }
 

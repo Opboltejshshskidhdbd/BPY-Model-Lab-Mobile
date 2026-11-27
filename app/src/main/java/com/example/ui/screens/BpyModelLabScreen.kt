@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -24,10 +26,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.pointer.consume
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -41,10 +43,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.TextRange
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ai.AiProvider
+import kotlinx.coroutines.delay
 import com.example.engine.BpyTemplate
 import com.example.ui.BpyViewModel
 import com.example.ui.MAX_TITLE_LEN
@@ -80,7 +83,7 @@ private val KEYWORD_STYLE = SpanStyle(color = BlenderOrange, fontWeight = FontWe
 private val BUILTIN_STYLE = SpanStyle(color = ElectricIndigo)
 private val STRING_STYLE = SpanStyle(color = SignalCyan)
 private val COMMENT_STYLE = SpanStyle(color = TextMuted, fontStyle = FontStyle.Italic)
-private val NUMBER_STYLE = SpanStyle(color = SignalGreen)
+private val NUMBER_STYLE = SpanStyle(color = SuccessGreen)
 private val IDENTIFIER_STYLE = SpanStyle(color = TextPrimary)
 
 /**
@@ -152,7 +155,7 @@ private fun highlightPython(code: String): AnnotatedString {
             while (end < length && (code[end].isDigit() || code[end] == '.' ||
                         code[end] == '_' || code[end].lowercaseChar() == 'e' ||
                         code[end] == 'x' || code[end] == 'b' || code[end] == 'o' ||
-                        (code[end].isHexDigit() && end > index + 1 && (code[index + 1] == 'x')))) {
+                        (code[end] in "0123456789abcdefABCDEF" && end > index + 1 && (code[index + 1] == 'x')))) {
                 end++
             }
             builder.addStyle(NUMBER_STYLE, index, end)
@@ -220,18 +223,6 @@ private val PYTHON_SNIPPETS = listOf(
     "=" to " = ",
     ":" to ":\n    "
 )
-
-// The first group is the library the engine preloads; the rest are grouped behind it.
-item(key = "group_helpers") {
-    Text(
-        "HELPERS",
-        color = TextMuted,
-        fontSize = 10.sp,
-        fontFamily = RobotoMonoFontFamily,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
-    )
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -457,15 +448,26 @@ fun BpyModelLabScreen(
                     // The split is draggable: a user debugging a long script wants the editor
                     // large, a user admiring a model wants the viewport large. A fixed guess
                     // serves neither well.
-                    var splitHeightPx by remember { 0 }
+                    // The split is measured against the body height, not the divider's own
+                    // height, and it follows the finger while dragging rather than snapping
+                    // only at the end.
+                    var bodyHeightPx by remember { 0 }
+                    var dragStartWeight by remember { 0f }
+                    var liveWeight by remember { 0f }
                     var draggingSplit by remember { false }
+                    val effectiveWeight =
+                        if (draggingSplit) liveWeight.coerceIn(0.2f, 0.8f) else viewportWeight
 
-                    Column(modifier = Modifier.fillMaxSize()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onSizeChanged { bodyHeightPx = it.height }
+                    ) {
                         // 3D Viewport (Top)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(viewportWeight)
+                                .weight(effectiveWeight)
                                 .border(1.dp, HairlineUmber)
                         ) {
                             Model3DViewer(
@@ -501,20 +503,26 @@ fun BpyModelLabScreen(
                                 .fillMaxWidth()
                                 .height(14.dp)
                                 .background(PanelCharcoal)
-                                .pointerInput(Unit) {
+                                .pointerInput(bodyHeightPx) {
                                     detectDragGestures(
-                                        onDragStart = { draggingSplit = true },
-                                        onDragEnd = {
-                                            draggingSplit = false
-                                            if (splitHeightPx > 0) {
-                                                val total = size.height.toFloat().coerceAtLeast(1f)
-                                                viewModel.setViewportWeight(splitHeightPx / total)
-                                            }
+                                        onDragStart = {
+                                            draggingSplit = true
+                                            dragStartWeight = viewportWeight
+                                            liveWeight = viewportWeight
                                         },
                                         onDrag = { change, dragAmount ->
                                             change.consume()
-                                            splitHeightPx += dragAmount.y.toInt()
-                                            splitHeightPx = splitHeightPx.coerceAtLeast(80)
+                                            if (bodyHeightPx > 0) {
+                                                liveWeight = (dragStartWeight +
+                                                    dragAmount.y / bodyHeightPx).coerceIn(0.2f, 0.8f)
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            draggingSplit = false
+                                            viewModel.setViewportWeight(liveWeight)
+                                        },
+                                        onDragCancel = {
+                                            draggingSplit = false
                                         }
                                     )
                                 },
@@ -534,7 +542,7 @@ fun BpyModelLabScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(1f - viewportWeight)
+                                .weight(1f - effectiveWeight)
                         ) {
                             ScriptEditorSection(
                                 code = currentCode,
@@ -944,6 +952,16 @@ fun ScriptEditorSection(
             // The helper library is the app's own API. Teaching raw bpy.ops here would push the
             // user toward the calls the engine's helpers already replace, and the calls the AI
             // is told to avoid. These are the ones the preloaded library exposes.
+            item(key = "group_helpers") {
+                Text(
+                    "HELPERS",
+                    color = TextMuted,
+                    fontSize = 10.sp,
+                    fontFamily = RobotoMonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                )
+            }
             items(HELPER_SNIPPETS, key = { it.first }) { (label, snippet) ->
                 EditorSnippetChip(label, snippet, onInsertSnippet)
             }

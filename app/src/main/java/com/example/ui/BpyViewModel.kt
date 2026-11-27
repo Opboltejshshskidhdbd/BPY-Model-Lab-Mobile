@@ -84,7 +84,7 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
      * The examples are read from assets, so they are the same code the AI treats as its
      * pattern corpus — a new user can pick a dragon and see what the assistant aims for.
      */
-    val templates: StateFlow<List<BpyTemplate>> = MutableStateFlow(BpyTemplates.list)
+    val templates: MutableStateFlow<List<BpyTemplate>> = MutableStateFlow(BpyTemplates.list)
 
     /** The gallery split into its two groups, so the sheet can label them. */
     val primitiveTemplates: List<BpyTemplate>
