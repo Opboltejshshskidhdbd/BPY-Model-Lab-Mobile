@@ -1,16 +1,18 @@
 package com.example
 
 import android.app.ActivityManager
+import android.content.Context
+import android.widget.Toast
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Context
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
+import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.BuildConfig
 import com.example.ui.BpyViewModel
 import com.example.ui.screens.BpyModelLabScreen
 import com.example.ui.theme.BPyModelLabTheme
@@ -20,12 +22,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        // If the app crashed or was killed last time, copy the report so it can be pasted into the chat.
-        collectCrashReport()?.let { report ->
+        // A crash report is kept for the developer to read. In a debug build it is copied
+        // to the clipboard so it can be pasted straight into a conversation; in a release
+        // build nothing is shown to the user at all, because a crash is the developer's
+        // problem and not something to drop in someone's face on their next launch.
+        val report = collectCrashReport()
+        if (report != null && BuildConfig.DEBUG) {
             try {
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("BPy crash report", report))
-                Toast.makeText(this, "Last crash report copied to clipboard. Paste it in the chat.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Last crash report copied to clipboard.", Toast.LENGTH_LONG).show()
             } catch (_: Throwable) {
             }
         }
@@ -61,6 +67,17 @@ class MainActivity : ComponentActivity() {
         else -> "UNKNOWN"
     }
 
+    /**
+     * Collects a crash report for the developer, without ever showing it to the user.
+     *
+     * Two things are deliberately NOT reported:
+     *  - the `:engine` process. The app starts Blender, waits for it, and kills it after every
+     *    run. Its exit is normal operation, not a crash, and reporting it made the app look like
+     *    it was crashing on every launch.
+     *  - exits the user asked for, or that the system reclaimed under memory pressure.
+     *
+     * The report is written to `last_crash.txt` so it can be pulled with `adb` when needed.
+     */
     private fun collectCrashReport(): String? {
         val sb = StringBuilder()
         try {
@@ -79,8 +96,14 @@ class MainActivity : ComponentActivity() {
                 for (r in am.getHistoricalProcessExitReasons(packageName, 0, 8)) {
                     if (r.timestamp <= last) continue
                     newest = maxOf(newest, r.timestamp)
-                    // The app kills the :engine process itself after every Blender run; that is normal.
-                    if (r.processName.endsWith(":engine") && r.reason == 2 && r.status == 9) continue
+                    // The Blender engine is ours to kill: every run ends that way.
+                    if (r.processName.endsWith(":engine")) continue
+                    // The user asked for it, or the system reclaimed it under pressure.
+                    if (r.reason == 9 || r.reason == 10 || r.reason == 11) continue
+                    // Only a genuine failure is worth recording.
+                    if (r.reason != 4 && r.reason != 5 && r.reason != 6 &&
+                        r.reason != 7 && r.reason != 14
+                    ) continue
                     sb.append("process exit: ").append(r.processName)
                         .append(" reason=").append(reasonName(r.reason))
                         .append(" status=").append(r.status)
@@ -90,6 +113,12 @@ class MainActivity : ComponentActivity() {
                 prefs.edit().putLong("last_exit_ts", newest).apply()
             } catch (_: Throwable) {
             }
+        }
+        try {
+            if (sb.isNotBlank()) {
+                File(filesDir, "last_crash.txt").writeText(sb.toString())
+            }
+        } catch (_: Throwable) {
         }
         return if (sb.isBlank()) null else sb.toString()
     }

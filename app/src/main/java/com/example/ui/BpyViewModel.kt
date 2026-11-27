@@ -274,8 +274,10 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         if (old == newCode) return
         if (coalesce) {
             val now = System.currentTimeMillis()
+            // The cheap time check comes first: startsWith walks the whole script, and once
+            // the coalescing window has closed there is no point paying for it.
             val continues =
-                lastEditWasInsertion && newCode.startsWith(old) && now - lastEditAt < EDIT_COALESCE_MS
+                lastEditWasInsertion && now - lastEditAt < EDIT_COALESCE_MS && newCode.startsWith(old)
             if (!continues) {
                 undoStack.addLast(old)
                 while (undoStack.size > MAX_HISTORY) undoStack.removeFirst()

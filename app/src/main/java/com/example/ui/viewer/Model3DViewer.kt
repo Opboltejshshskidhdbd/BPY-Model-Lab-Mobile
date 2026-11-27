@@ -138,6 +138,15 @@ class WebViewHolder {
     var isReady = false
     private var lastKey: String? = null
 
+    // The last value sent across the bridge for each toggle. Every recomposition used to
+    // fire six evaluateJavascript calls whether or not anything had changed; these make
+    // each call happen only when its value actually changed.
+    private var lastWireframe: Boolean? = null
+    private var lastAutoRotate: Boolean? = null
+    private var lastGrid: Boolean? = null
+    private var lastRefDummy: Boolean? = null
+    private var lastPreset: String? = null
+
     fun loadModel(meshJson: String?, glbBase64: String?) {
         val currentKey = meshJson?.hashCode()?.toString() ?: glbBase64?.hashCode()?.toString()
         if (currentKey == lastKey && lastKey != null) return
@@ -154,26 +163,36 @@ class WebViewHolder {
     }
 
     fun setWireframe(wireframe: Boolean) {
+        if (lastWireframe == wireframe) return
+        lastWireframe = wireframe
         val script = "if (window.toggleWireframe) { window.toggleWireframe($wireframe); }"
         webView?.post { webView?.evaluateJavascript(script, null) }
     }
 
     fun setAutoRotate(rotate: Boolean) {
+        if (lastAutoRotate == rotate) return
+        lastAutoRotate = rotate
         val script = "if (window.toggleAutoRotate) { window.toggleAutoRotate($rotate); }"
         webView?.post { webView?.evaluateJavascript(script, null) }
     }
 
     fun toggleGrid(show: Boolean) {
+        if (lastGrid == show) return
+        lastGrid = show
         val script = "if (window.toggleGrid) { window.toggleGrid($show); }"
         webView?.post { webView?.evaluateJavascript(script, null) }
     }
 
     fun toggleReferenceFigure(show: Boolean) {
+        if (lastRefDummy == show) return
+        lastRefDummy = show
         val script = "if (window.toggleReferenceFigure) { window.toggleReferenceFigure($show); }"
         webView?.post { webView?.evaluateJavascript(script, null) }
     }
 
     fun setCameraPreset(preset: String) {
+        if (lastPreset == preset) return
+        lastPreset = preset
         val script = "if (window.setCameraPreset) { window.setCameraPreset('$preset'); }"
         webView?.post { webView?.evaluateJavascript(script, null) }
     }

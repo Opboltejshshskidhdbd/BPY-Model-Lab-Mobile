@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -24,6 +23,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
@@ -33,11 +33,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -47,7 +47,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ai.AiProvider
-import kotlinx.coroutines.delay
 import com.example.engine.BpyTemplate
 import com.example.ui.BpyViewModel
 import com.example.ui.MAX_TITLE_LEN
@@ -232,7 +231,9 @@ fun BpyModelLabScreen(
 ) {
     val context = LocalContext.current
     val currentTitle by viewModel.currentTitle.collectAsState()
-    val currentCode by viewModel.currentCode.collectAsState()
+    // currentCode is deliberately NOT read here. It changes on every keystroke, and a read
+    // at this level would invalidate the whole screen — viewport WebView included — on
+    // every character. The editor subtree collects it for itself instead.
     val viewMode by viewModel.viewMode.collectAsState()
     val isExecuting by viewModel.isExecuting.collectAsState()
     val executionResult by viewModel.executionResult.collectAsState()
@@ -545,7 +546,7 @@ fun BpyModelLabScreen(
                                 .weight(1f - effectiveWeight)
                         ) {
                             ScriptEditorSection(
-                                code = currentCode,
+                                codeFlow = viewModel.currentCode,
                                 onCodeChange = { viewModel.updateCode(it) },
                                 onInsertSnippet = { viewModel.insertSnippet(it) },
                                 canUndo = canUndo,
@@ -560,7 +561,7 @@ fun BpyModelLabScreen(
 
                 ViewMode.CODE_ONLY -> {
                     ScriptEditorSection(
-                        code = currentCode,
+                        codeFlow = viewModel.currentCode,
                         onCodeChange = { viewModel.updateCode(it) },
                         onInsertSnippet = { viewModel.insertSnippet(it) },
                         canUndo = canUndo,
@@ -908,7 +909,7 @@ private fun EditorToolbarAction(
 
 @Composable
 fun ScriptEditorSection(
-    code: String,
+    codeFlow: StateFlow<String>,
     onCodeChange: (String) -> Unit,
     onInsertSnippet: (String) -> Unit,
     canUndo: Boolean = false,
@@ -917,6 +918,9 @@ fun ScriptEditorSection(
     onRedo: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    // Collected here, not at the screen level: a keystroke invalidates the editor and
+    // nothing else.
+    val code by codeFlow.collectAsState()
     Column(
         modifier = modifier
             .background(EditorBackground)
@@ -1001,81 +1005,134 @@ fun ScriptEditorSection(
                 .fillMaxSize()
                 .padding(8.dp)
         ) {
-            val lines = code.lines()
-            val lineCount = maxOf(lines.size, 1)
+            // Counting newlines beats code.lines(): the latter allocates a list of every
+            // line in the script, on every recomposition, for a number we only need once.
+            val lineCount = if (code.isEmpty()) 1 else code.count { it == '\n' } + 1
+
+            // ---- the gutter and the code share ONE vertical scroll ----------
+            // The gutter used to be a column of its own with no scroll, so the numbers
+            // stopped at the height of the editor and never moved with the code. Sharing
+            // a single scroll container is the only way to keep them together: the text
+            // field's own scroll is internal and cannot be handed to another layout.
+            //
+            // The field is given the full height of its content, so it never scrolls
+            // internally, and the code is given the width of its longest line, so it
+            // never wraps. One logical line is then one visual line, and the numbers
+            // line up with the code exactly.
+            val scrollState = rememberScrollState()
+            val hScrollState = rememberScrollState()
+            val density = LocalDensity.current
+            val lineHeightPx = with(density) { 18.sp.toPx() }
+            // The code is given the width of its longest line, so it never wraps and one
+            // logical line stays one visual line — that is what keeps the numbers aligned
+            // with the code. Roboto Mono advances 0.6 em per character; the small margin
+            // covers the rounding.
+            val charWidth = with(density) { (12.sp.toPx() * 0.62f).toDp() }
+            val longestLine = code.maxOfOrNull { it.length } ?: 0
+            val contentWidth = (longestLine * charWidth + 24.dp).coerceAtLeast(280.dp)
+            val contentHeight = with(density) { (lineHeightPx * lineCount + 4f).toDp() }
 
             Column(
                 modifier = Modifier
-                    .width(32.dp)
-                    .padding(end = 6.dp),
-                horizontalAlignment = Alignment.End
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
             ) {
-                for (i in 1..minOf(lineCount, 120)) {
-                    Text(
-                        "$i",
-                        color = EditorLineNumber,
-                        fontSize = 12.sp,
-                        fontFamily = RobotoMonoFontFamily,
-                        lineHeight = 18.sp
-                    )
-                }
-            }
+                Row {
+                    Column(
+                        modifier = Modifier
+                            .width(38.dp)
+                            .padding(end = 6.dp),
+                        horizontalAlignment = Alignment.End
+                    ) {
+                        // Every line gets a number. The old cap at 120 meant a long script
+                        // simply had no numbers past that point.
+                        for (i in 1..lineCount) {
+                            Text(
+                                "$i",
+                                color = EditorLineNumber,
+                                fontSize = 12.sp,
+                                fontFamily = RobotoMonoFontFamily,
+                                lineHeight = 18.sp
+                            )
+                        }
+                    }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .width(1.dp)
-                    .background(HairlineUmber)
-            )
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(contentHeight)
+                            .background(HairlineUmber)
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .horizontalScroll(hScrollState)
+                    ) {
 
             // The gutter renders from the same string the editor edits, so they always agree.
             // A TextFieldValue carries the caret and selection through the repaint: with a plain
             // String the field would rebuild on every keystroke and the cursor would jump to the end.
             var fieldValue by remember { mutableStateOf(TextFieldValue(code)) }
+
+            // The last text this editor pushed to the ViewModel. It tells an edit the user made
+            // apart from one that arrived from outside (template load, AI output, undo) — only the
+            // latter may reset the selection, otherwise select-all and delete would be undone
+            // the instant the text changed.
+            var lastPushed by remember { mutableStateOf(code) }
+
             LaunchedEffect(code) {
-                // The code changed from outside the editor (template load, AI output, undo).
-                if (fieldValue.text != code) {
+                if (code != lastPushed) {
+                    // An external change: adopt it and put the caret at the end.
                     fieldValue = TextFieldValue(code, TextRange(code.length))
                 }
+                lastPushed = code
             }
 
-            // Highlighting is a full scan of the script, so running it on every keystroke makes
-            // typing quadratic in the edit. The previous highlight stays on screen while the new
-            // one is computed, and the recompute is deferred until the typing pauses.
-            var highlightFor by remember { mutableStateOf(fieldValue.text) }
-            var pendingHighlight by remember { mutableStateOf(fieldValue.text) }
-            LaunchedEffect(fieldValue.text) {
-                pendingHighlight = fieldValue.text
-                delay(120)
-                if (pendingHighlight == fieldValue.text) highlightFor = fieldValue.text
-            }
-            val highlighted = remember(highlightFor, fieldValue.selection) {
+            // The highlighted text is always derived from the text being edited. Debouncing the
+            // value made the displayed text and the caret disagree, which is what stopped
+            // select-all and delete from working.
+            //
+            // The highlight is cached on the TEXT alone. Keying it on the selection too meant
+            // that merely moving the caret re-scanned and re-styled the whole script.
+            val annotated = remember(fieldValue.text) { highlightPython(fieldValue.text) }
+            val highlighted = remember(annotated, fieldValue.selection, fieldValue.composition) {
                 TextFieldValue(
-                    annotatedString = highlightPython(highlightFor),
+                    annotatedString = annotated,
                     selection = fieldValue.selection,
                     composition = fieldValue.composition
                 )
             }
 
-            BasicTextField(
-                value = highlighted,
-                onValueChange = { newValue ->
-                    fieldValue = newValue
-                    onCodeChange(newValue.text)
-                },
-                textStyle = TextStyle(
-                    color = TextPrimary,
-                    fontSize = 12.sp,
-                    fontFamily = RobotoMonoFontFamily,
-                    lineHeight = 18.sp
-                ),
-                cursorBrush = SolidColor(BlenderOrange),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = 8.dp)
-                    .verticalScroll(rememberScrollState())
-                    .testTag("code_editor_input")
-            )
+                        BasicTextField(
+                            value = highlighted,
+                            onValueChange = { newValue ->
+                                fieldValue = newValue
+                                // Record what we pushed so the external-change watcher can tell a
+                                // user edit apart from a template load, an AI result, or an undo.
+                                lastPushed = newValue.text
+                                onCodeChange(newValue.text)
+                            },
+                            textStyle = TextStyle(
+                                color = TextPrimary,
+                                fontSize = 12.sp,
+                                fontFamily = RobotoMonoFontFamily,
+                                lineHeight = 18.sp
+                            ),
+                            cursorBrush = SolidColor(BlenderOrange),
+                            modifier = Modifier
+                                // The full width of the longest line, so nothing wraps: one
+                                // logical line is one visual line, which is what keeps the
+                                // numbers aligned with the code.
+                                .width(contentWidth)
+                                // The full height of the content, so the field never scrolls
+                                // internally and the shared scroll drives both.
+                                .height(contentHeight)
+                                .padding(start = 8.dp)
+                                .testTag("code_editor_input")
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1300,7 +1357,9 @@ fun ScriptLibrarySheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(20.dp)
-                .navigationBarsPadding()
+                // The sheet already handles the navigation bar; the keyboard covers it while
+                // it is open, so counting both would double the inset.
+                .imePadding()
         ) {
             // Photo → 3D has its own surface now, so it gets an entry rather than a tab.
             OutlinedButton(
@@ -1547,8 +1606,9 @@ fun AiAssistantSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp)
-                .navigationBarsPadding()
-                // The keyboard must never sit on top of the prompt field.
+                // The keyboard must never sit on top of the prompt field. The sheet already
+                // handles the navigation bar, and the keyboard covers it while it is open,
+                // so adding both insets counted the navigation bar twice.
                 .imePadding()
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1567,7 +1627,12 @@ fun AiAssistantSheet(
 
             // ---- the one status line -------------------------------------
             Surface(
-                onClick = { showApiKeySheet = true },
+                onClick = {
+                    // Close the assistant sheet first. Two stacked sheets is what broke the
+                    // keyboard, and the API screen is a full-screen destination anyway.
+                    viewModel.setShowAiSheet(false)
+                    showApiKeySheet = true
+                },
                 shape = RoundedCornerShape(8.dp),
                 color = PanelRaised,
                 border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber),
@@ -1740,7 +1805,11 @@ fun AiAssistantSheet(
     }
 
     if (showApiKeySheet) {
-        ApiKeyConfigurationSheet(
+        // A full-screen destination, not a bottom sheet. It used to be a sheet opened from
+        // inside the assistant sheet, and two stacked bottom sheets with the keyboard open
+        // is a broken combination: closing the keyboard took the whole screen down.
+        BackHandler(enabled = true) { showApiKeySheet = false }
+        ApiKeyConfigurationScreen(
             viewModel = viewModel,
             startProvider = currentProvider,
             onDismiss = { showApiKeySheet = false }
@@ -2020,7 +2089,7 @@ private fun providerHint(provider: AiProvider): String {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ApiKeyConfigurationSheet(
+fun ApiKeyConfigurationScreen(
     viewModel: BpyViewModel,
     startProvider: AiProvider,
     onDismiss: () -> Unit
@@ -2044,35 +2113,59 @@ fun ApiKeyConfigurationSheet(
         target == AiProvider.CUSTOM_OPENAI
     val takesKey = target in configurable
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = PanelCharcoal,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = TextSecondary) }
+    // A full-screen destination rather than a bottom sheet. It used to be a sheet opened
+    // from inside the assistant sheet: two stacked bottom sheets with the keyboard open is
+    // a broken combination, and dismissing the keyboard took the whole screen down.
+    //
+    // The inset handling matters. `safeDrawing` covers the status bar, cutout and
+    // navigation bar; consuming it stops those insets being counted a second time once
+    // the keyboard is added on top.
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianGround)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .consumeWindowInsets(WindowInsets.safeDrawing)
+            .imePadding()
     ) {
-        Column(
+        // ---- top bar: back, title ----------------------------------------
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
+                .background(PanelCharcoal)
+                .padding(horizontal = 4.dp, vertical = 6.dp)
+        ) {
+            IconButton(onClick = onDismiss) {
+                Icon(
+                    Icons.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = "Back",
+                    tint = TextPrimary
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "AI PROVIDER SETTINGS",
+                    color = TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = SpaceGroteskFontFamily
+                )
+                Text(
+                    "Keys are saved only on this phone.",
+                    color = TextMuted,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp)
-                .navigationBarsPadding()
-                // Key, model and address fields must stay above the keyboard.
-                .imePadding()
         ) {
-            Text(
-                "AI Provider Settings",
-                color = TextPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = SpaceGroteskFontFamily
-            )
-            Text(
-                "Keys are saved only on this phone.",
-                color = TextSecondary,
-                fontSize = 12.sp,
-                fontFamily = RobotoMonoFontFamily
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

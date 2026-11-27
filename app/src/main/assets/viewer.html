@@ -90,6 +90,8 @@
       }
 
       renderer.setSize(window.innerWidth, window.innerHeight);
+      // Full device pixel ratio, up to 2x. The viewer only draws a frame when something
+      // actually changes, so the sharper image costs nothing while the scene is at rest.
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -102,6 +104,9 @@
       controls.dampingFactor = 0.08;
       controls.screenSpacePanning = true;
       controls.target.set(0, 1.2, 0);
+      // Damping means the camera keeps moving after the finger lifts. Each of those
+      // movements needs a frame, and nothing else does.
+      controls.addEventListener('change', requestRender);
 
       // Studio Lighting matching Model Lab
       scene.add(new THREE.HemisphereLight(0xF8F1E6, 0x6B5F52, 0.7));
@@ -161,7 +166,8 @@
       scene.add(currentMeshGroup);
 
       window.addEventListener('resize', onResize);
-      animate();
+      // Draw the empty stage once so the viewport is never a blank panel.
+      requestRender();
 
       // Notify Android that WebGL viewer is active
       if (window.AndroidBridge && window.AndroidBridge.onViewerReady) {
@@ -266,6 +272,7 @@
 
         fitCamera('iso');
         updateStats(totalVerts, totalFaces);
+        requestRender();
       } catch (err) {
         console.error("loadMeshJson error:", err);
       }
@@ -322,6 +329,7 @@
           currentMeshGroup.add(model);
           fitCamera('iso');
           updateStats(totalVerts, Math.round(totalFaces));
+          requestRender();
         }, function(err) {
           console.error("GLTF parse error:", err);
         });
@@ -392,33 +400,39 @@
 
     window.setCameraPreset = function(name) {
       fitCamera(name);
+      requestRender();
     };
 
     window.toggleWireframe = function(enabled) {
       isWireframeMode = enabled;
-      currentMeshGroup.traverse(c => {
+      if (currentMeshGroup) currentMeshGroup.traverse(c => {
         if (c.isMesh && c.material) {
           c.material.wireframe = isWireframeMode;
         }
       });
+      requestRender();
     };
 
     window.toggleAutoRotate = function(enabled) {
       isAutoRotating = enabled;
+      if (enabled) requestRender();
     };
 
     window.toggleGrid = function(enabled) {
       isGridVisible = enabled;
       gridHelper.visible = isGridVisible;
+      requestRender();
     };
 
     window.toggleReferenceFigure = function(enabled) {
       showRefDummy = enabled;
       refFigure.visible = showRefDummy;
+      requestRender();
     };
 
     window.resetCamera = function() {
       fitCamera('iso');
+      requestRender();
     };
 
     function onResize() {
@@ -426,10 +440,25 @@
       camera.aspect = window.innerWidth / Math.max(window.innerHeight, 1);
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
+      requestRender();
     }
 
-    function animate() {
-      requestAnimationFrame(animate);
+    // ---- render on demand -------------------------------------------------
+    // The viewer used to redraw 60 times a second for the whole life of the screen,
+    // even when nothing moved. That burns CPU and GPU on a phone and made the rest
+    // of the app feel slow. Now a frame is drawn when something actually changes:
+    // the model loads, a toggle flips, the camera moves, or auto-rotate is on.
+    let rafId = null;
+
+    function requestRender() {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(function () {
+        rafId = null;
+        drawFrame();
+      });
+    }
+
+    function drawFrame() {
       if (isAutoRotating && currentMeshGroup) {
         currentMeshGroup.rotation.y += 0.012;
       }
@@ -437,7 +466,18 @@
       if (renderer && scene && camera) {
         renderer.render(scene, camera);
       }
+      // Auto-rotate is the only thing that needs a frame it did not ask for.
+      if (isAutoRotating) requestRender();
     }
+
+    // A backgrounded app should not keep the GPU awake.
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) {
+        if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+      } else {
+        requestRender();
+      }
+    });
 
     window.onload = init;
   </script>
