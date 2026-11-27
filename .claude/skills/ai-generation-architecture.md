@@ -7,11 +7,11 @@ User Prompt
     ↓
 [BpyPromptEnhancer] → Expands short prompts using SELECTED PROVIDER
     ↓
-[BpyPromptBuilder.buildPlanPrompt] → Injects: System Prompt + Engine Ref + Pattern Examples
+[BpyPromptBuilder.buildPlanPrompt] → Injects: Knowledge pages (BpyKnowledge.select)
     ↓
 [Provider.generateBpyScriptWithStreaming] → PASS 1: JSON Plan
     ↓
-[BpyPromptBuilder.buildScriptPrompt] → Injects: Plan + Examples
+[BpyPromptBuilder.buildScriptPrompt] → Injects: Plan + Engine Ref + Knowledge pages
     ↓
 [Provider.generateBpyScriptWithStreaming] → PASS 2: Full bpy Script
     ↓
@@ -24,7 +24,7 @@ User Prompt
 
 ### 1. BpyPromptEnhancer.kt
 - **Purpose**: Auto-expand short/vague prompts into detailed design briefs
-- **Trigger**: Prompt < 20 words AND no detail keywords
+- **Trigger**: Prompt under 14 words (no keyword check)
 - **Uses**: `AiServiceFactory.getService(chosenProvider).generateText()`
 - **Provider-agnostic**: Uses whatever provider user selected
 
@@ -35,12 +35,20 @@ User Prompt
 
 ### 3. BpyEngineRef.kt (CONTENT constant)
 - **Injected into EVERY prompt** as "ENGINE REFERENCE"
-- Documents all primitives, math, loops, transforms, materials
-- **CRITICAL**: SPATIAL ASSEMBLY PATTERNS section (rules 1-8)
+- Documents all 21 helpers: make_mat, make_pbr, catmull, sweep, section, loft,
+  parametric_profile, cube, cylinder, cone, uv_sphere, ico, torus, beam, limb, ring,
+  prism, subsurf, bevel, jitter, mirror_x
+- **CRITICAL**: the "Patterns that keep parts connected" section — a condensed form of
+  `spatial-assembly-patterns.md`. The full eight patterns live in that skill file.
 
-### 4. BpyPatternExamples.kt
-- 9 curated examples: Sword, Dragon, Serpent, Tree, Vehicle, Furniture, Architecture, Robot, Spaceship
-- `selectExamples(prompt)` picks relevant ones by keyword matching
+### 4. BpyKnowledge.kt  (replaced BpyPatternExamples in the prompt path)
+- One CORE page about building non-box geometry, plus keyword-selected subject pages:
+  Humanoid, Serpentine, Hard-surface, Nature, Architecture.
+- `select(prompt)` returns the core page plus the two best-matching subject pages.
+- `BpyPatternExamples.kt` still holds 9 verified subject scripts but is **not wired into the
+  prompt builder** any more. Its examples ship as in-app templates under
+  `app/src/main/assets/examples/` and are the corpus for the gallery.
+  Reconnecting it is an open item.
 
 ### 5. BpyPlanSchema.kt
 - JSON schema for Pass 1 output
@@ -49,11 +57,14 @@ User Prompt
 ### 6. Provider Implementations (all implement AiService interface)
 | File | Provider | Streaming | Two-Pass |
 |------|----------|-----------|----------|
-| GeminiAiService.kt | GEMINI_FIREBASE | ✅ SSE | ✅ |
+| GeminiAiService.kt | GEMINI_FIREBASE | ✅ SSE + thought summaries | ✅ |
 | OpenAiCompatibleService | OPENAI, FREE_LLM_API, CUSTOM_OPENAI | ✅ SSE | ✅ |
-| AnthropicService | ANTHROPIC | ❌ (falls back) | ❌ |
-| GeminiDirectService | GEMINI_DIRECT | ❌ (falls back) | ❌ |
+| AnthropicService | ANTHROPIC | ✅ SSE + thinking deltas | ✅ |
+| GeminiDirectService | GEMINI_DIRECT | ✅ SSE | ✅ |
 | OfflineService | OFFLINE | Instant | N/A |
+
+All providers stream over SSE through the shared `postSse` helper in `AiClients.kt`.
+AUTO resolves to the first configured provider, falling back to Gemini via Firebase.
 
 ---
 
@@ -65,7 +76,7 @@ User Prompt
 4. **Cone for Tapers**: radius1 (bottom), radius2 (top)
 5. **Loops for Repetition**: range, circle, helix, enumerate
 6. **Materials First**: Create before objects, assign immediately
-7. **200 parts / 20k triangles** budget
+7. **300 mesh objects / 60,000 triangles** budget (a subsurf level multiplies triangles by 4)
 
 ---
 

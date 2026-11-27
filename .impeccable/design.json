@@ -1,0 +1,511 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-25T08:30:00+05:30",
+  "title": "Design System: BPy Model Lab",
+  "extensions": {
+    "colorMeta": {
+      "blender-ember": {
+        "role": "primary",
+        "displayName": "Blender Ember",
+        "canonical": "#F57921",
+        "tonalRamp": [
+          "oklch(0.15 0.036 50)",
+          "oklch(0.27 0.177 50)",
+          "oklch(0.40 0.177 50)",
+          "oklch(0.53 0.177 50)",
+          "oklch(0.66 0.177 50)",
+          "oklch(0.78 0.177 50)",
+          "oklch(0.88 0.056 50)",
+          "oklch(0.95 0.036 50)"
+        ]
+      },
+      "blender-ember-deep": {
+        "role": "primary",
+        "displayName": "Blender Ember Deep",
+        "canonical": "#D6600B",
+        "tonalRamp": [
+          "oklch(0.15 0.034 47)",
+          "oklch(0.27 0.169 47)",
+          "oklch(0.40 0.169 47)",
+          "oklch(0.53 0.169 47)",
+          "oklch(0.66 0.169 47)",
+          "oklch(0.78 0.169 47)",
+          "oklch(0.88 0.053 47)",
+          "oklch(0.95 0.034 47)"
+        ]
+      },
+      "blender-ember-light": {
+        "role": "primary",
+        "displayName": "Blender Ember Light",
+        "canonical": "#FF9E59",
+        "tonalRamp": [
+          "oklch(0.15 0.029 54)",
+          "oklch(0.27 0.143 54)",
+          "oklch(0.40 0.143 54)",
+          "oklch(0.53 0.143 54)",
+          "oklch(0.66 0.143 54)",
+          "oklch(0.78 0.143 54)",
+          "oklch(0.88 0.045 54)",
+          "oklch(0.95 0.029 54)"
+        ]
+      },
+      "ink-on-pigment": {
+        "role": "neutral",
+        "displayName": "Ink on Pigment",
+        "canonical": "#140C06",
+        "tonalRamp": [
+          "oklch(0.15 0.004 60)",
+          "oklch(0.27 0.019 60)",
+          "oklch(0.40 0.019 60)",
+          "oklch(0.53 0.019 60)",
+          "oklch(0.66 0.019 60)",
+          "oklch(0.78 0.019 60)",
+          "oklch(0.88 0.006 60)",
+          "oklch(0.95 0.004 60)"
+        ]
+      },
+      "signal-cyan": {
+        "role": "secondary",
+        "displayName": "Signal Cyan",
+        "canonical": "#5CC8D6",
+        "tonalRamp": [
+          "oklch(0.15 0.020 207)",
+          "oklch(0.27 0.100 207)",
+          "oklch(0.40 0.100 207)",
+          "oklch(0.53 0.100 207)",
+          "oklch(0.66 0.100 207)",
+          "oklch(0.78 0.100 207)",
+          "oklch(0.88 0.032 207)",
+          "oklch(0.95 0.020 207)"
+        ]
+      },
+      "signal-cyan-deep": {
+        "role": "secondary",
+        "displayName": "Signal Cyan Deep",
+        "canonical": "#358C99",
+        "tonalRamp": [
+          "oklch(0.15 0.017 209)",
+          "oklch(0.27 0.084 209)",
+          "oklch(0.40 0.084 209)",
+          "oklch(0.53 0.084 209)",
+          "oklch(0.66 0.084 209)",
+          "oklch(0.78 0.084 209)",
+          "oklch(0.88 0.026 209)",
+          "oklch(0.95 0.017 209)"
+        ]
+      },
+      "electric-indigo": {
+        "role": "tertiary",
+        "displayName": "Electric Indigo",
+        "canonical": "#9A8ED6",
+        "tonalRamp": [
+          "oklch(0.15 0.021 291)",
+          "oklch(0.27 0.105 291)",
+          "oklch(0.40 0.105 291)",
+          "oklch(0.53 0.105 291)",
+          "oklch(0.66 0.105 291)",
+          "oklch(0.78 0.105 291)",
+          "oklch(0.88 0.033 291)",
+          "oklch(0.95 0.021 291)"
+        ]
+      },
+      "obsidian-ground": {
+        "role": "neutral",
+        "displayName": "Obsidian Ground",
+        "canonical": "#100D0A",
+        "tonalRamp": [
+          "oklch(0.15 0.002 67)",
+          "oklch(0.27 0.008 67)",
+          "oklch(0.40 0.008 67)",
+          "oklch(0.53 0.008 67)",
+          "oklch(0.66 0.008 67)",
+          "oklch(0.78 0.008 67)",
+          "oklch(0.88 0.003 67)",
+          "oklch(0.95 0.002 67)"
+        ]
+      },
+      "panel-charcoal": {
+        "role": "neutral",
+        "displayName": "Panel Charcoal",
+        "canonical": "#1D1813",
+        "tonalRamp": [
+          "oklch(0.15 0.003 67)",
+          "oklch(0.27 0.012 67)",
+          "oklch(0.40 0.012 67)",
+          "oklch(0.53 0.012 67)",
+          "oklch(0.66 0.012 67)",
+          "oklch(0.78 0.012 67)",
+          "oklch(0.88 0.004 67)",
+          "oklch(0.95 0.003 67)"
+        ]
+      },
+      "panel-raised": {
+        "role": "neutral",
+        "displayName": "Panel Raised",
+        "canonical": "#2E241B",
+        "tonalRamp": [
+          "oklch(0.15 0.004 64)",
+          "oklch(0.27 0.022 64)",
+          "oklch(0.40 0.022 64)",
+          "oklch(0.53 0.022 64)",
+          "oklch(0.66 0.022 64)",
+          "oklch(0.78 0.022 64)",
+          "oklch(0.88 0.007 64)",
+          "oklch(0.95 0.004 64)"
+        ]
+      },
+      "hairline-umber": {
+        "role": "neutral",
+        "displayName": "Hairline Umber",
+        "canonical": "#4A3E32",
+        "tonalRamp": [
+          "oklch(0.15 0.005 67)",
+          "oklch(0.27 0.026 67)",
+          "oklch(0.40 0.026 67)",
+          "oklch(0.53 0.026 67)",
+          "oklch(0.66 0.026 67)",
+          "oklch(0.78 0.026 67)",
+          "oklch(0.88 0.008 67)",
+          "oklch(0.95 0.005 67)"
+        ]
+      },
+      "editor-ink": {
+        "role": "neutral",
+        "displayName": "Editor Ink",
+        "canonical": "#090807",
+        "tonalRamp": [
+          "oklch(0.15 0.001 70)",
+          "oklch(0.27 0.003 70)",
+          "oklch(0.40 0.003 70)",
+          "oklch(0.53 0.003 70)",
+          "oklch(0.66 0.003 70)",
+          "oklch(0.78 0.003 70)",
+          "oklch(0.88 0.001 70)",
+          "oklch(0.95 0.001 70)"
+        ]
+      },
+      "editor-gutter": {
+        "role": "neutral",
+        "displayName": "Editor Gutter",
+        "canonical": "#8A7C6C",
+        "tonalRamp": [
+          "oklch(0.15 0.006 71)",
+          "oklch(0.27 0.029 71)",
+          "oklch(0.40 0.029 71)",
+          "oklch(0.53 0.029 71)",
+          "oklch(0.66 0.029 71)",
+          "oklch(0.78 0.029 71)",
+          "oklch(0.88 0.009 71)",
+          "oklch(0.95 0.006 71)"
+        ]
+      },
+      "bone": {
+        "role": "neutral",
+        "displayName": "Bone",
+        "canonical": "#F6F1E9",
+        "tonalRamp": [
+          "oklch(0.15 0.002 80)",
+          "oklch(0.27 0.012 80)",
+          "oklch(0.40 0.012 80)",
+          "oklch(0.53 0.012 80)",
+          "oklch(0.66 0.012 80)",
+          "oklch(0.78 0.012 80)",
+          "oklch(0.88 0.004 80)",
+          "oklch(0.95 0.002 80)"
+        ]
+      },
+      "ash": {
+        "role": "neutral",
+        "displayName": "Ash",
+        "canonical": "#B3A695",
+        "tonalRamp": [
+          "oklch(0.15 0.006 75)",
+          "oklch(0.27 0.028 75)",
+          "oklch(0.40 0.028 75)",
+          "oklch(0.53 0.028 75)",
+          "oklch(0.66 0.028 75)",
+          "oklch(0.78 0.028 75)",
+          "oklch(0.88 0.009 75)",
+          "oklch(0.95 0.006 75)"
+        ]
+      },
+      "graphite": {
+        "role": "neutral",
+        "displayName": "Graphite",
+        "canonical": "#9E9180",
+        "tonalRamp": [
+          "oklch(0.15 0.006 75)",
+          "oklch(0.27 0.029 75)",
+          "oklch(0.40 0.029 75)",
+          "oklch(0.53 0.029 75)",
+          "oklch(0.66 0.029 75)",
+          "oklch(0.78 0.029 75)",
+          "oklch(0.88 0.009 75)",
+          "oklch(0.95 0.006 75)"
+        ]
+      },
+      "signal-green": {
+        "role": "semantic",
+        "displayName": "Signal Green",
+        "canonical": "#5FBE8E",
+        "tonalRamp": [
+          "oklch(0.15 0.023 160)",
+          "oklch(0.27 0.116 160)",
+          "oklch(0.40 0.116 160)",
+          "oklch(0.53 0.116 160)",
+          "oklch(0.66 0.116 160)",
+          "oklch(0.78 0.116 160)",
+          "oklch(0.88 0.036 160)",
+          "oklch(0.95 0.023 160)"
+        ]
+      },
+      "signal-amber": {
+        "role": "semantic",
+        "displayName": "Signal Amber",
+        "canonical": "#D9A13B",
+        "tonalRamp": [
+          "oklch(0.15 0.027 79)",
+          "oklch(0.27 0.133 79)",
+          "oklch(0.40 0.133 79)",
+          "oklch(0.53 0.133 79)",
+          "oklch(0.66 0.133 79)",
+          "oklch(0.78 0.133 79)",
+          "oklch(0.88 0.042 79)",
+          "oklch(0.95 0.027 79)"
+        ]
+      },
+      "signal-red": {
+        "role": "semantic",
+        "displayName": "Signal Red",
+        "canonical": "#E15B4E",
+        "tonalRamp": [
+          "oklch(0.15 0.034 28)",
+          "oklch(0.27 0.170 28)",
+          "oklch(0.40 0.170 28)",
+          "oklch(0.53 0.170 28)",
+          "oklch(0.66 0.170 28)",
+          "oklch(0.78 0.170 28)",
+          "oklch(0.88 0.054 28)",
+          "oklch(0.95 0.034 28)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Sheet and panel titles. One per surface, never two."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "The app title in the top bar and major section headings."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Sub-headings, list-item titles, card titles."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Prose, descriptions, and settings explanations. Measure under 75 characters."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Logs, counts, statuses, timings, and code. Everything the machine produced. Steps to 12-13sp inside the editor and log panel."
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "ease-standard",
+        "value": "cubic-bezier(0.2, 0, 0, 1)",
+        "purpose": "Material 3 emphasized easing. The app does not override Compose's motion defaults; this is the inherited baseline for sheet and state transitions."
+      },
+      {
+        "name": "duration-short",
+        "value": "100ms",
+        "purpose": "Press and selection state changes on buttons, chips, and toggles."
+      },
+      {
+        "name": "duration-medium",
+        "value": "250ms",
+        "purpose": "Bottom-sheet entry and exit, and the AnimatedVisibility transitions in the viewport controls."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "compact",
+        "value": "0-599dp",
+        "purpose": "The shipping target. The split viewport-and-code body is designed for this class; the icon targets tighten to 34-36dp here."
+      },
+      {
+        "name": "medium",
+        "value": "600-839dp",
+        "purpose": "Not designed for. A split body would need to become two columns rather than a two-way toggle."
+      },
+      {
+        "name": "expanded",
+        "value": "840dp+",
+        "purpose": "Not designed for. A navigation rail would replace the top-bar-only model, but the app has a single screen and no rail exists."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one acting action on a screen. Blender Ember fill, flat, no shadow.",
+      "html": "<button class=\"ds-btn-primary\">Run Script</button>",
+      "css": ".ds-btn-primary { background: #F57921; color: #140C06; border: none; border-radius: 8px; padding: 10px 24px; font-family: 'Space Grotesk', 'Roboto', sans-serif; font-size: 15px; font-weight: 500; letter-spacing: 0.01em; cursor: pointer; transition: background 100ms cubic-bezier(0.2,0,0,1); } .ds-btn-primary:hover { background: #FF9E59; } .ds-btn-primary:focus-visible { outline: 2px solid #F57921; outline-offset: 2px; } .ds-btn-primary:active { background: #D6600B; }"
+    },
+    {
+      "name": "Tonal Button",
+      "kind": "button",
+      "refersTo": "button-tonal",
+      "description": "A secondary action inside a sheet. Slate Panel fill, no border.",
+      "html": "<button class=\"ds-btn-tonal\">Cancel</button>",
+      "css": ".ds-btn-tonal { background: #1D1813; color: #F6F1E9; border: none; border-radius: 8px; padding: 10px 24px; font-family: 'Space Grotesk', 'Roboto', sans-serif; font-size: 15px; font-weight: 500; cursor: pointer; transition: background 100ms cubic-bezier(0.2,0,0,1); } .ds-btn-tonal:hover { background: #2E241B; } .ds-btn-tonal:focus-visible { outline: 2px solid #F6F1E9; outline-offset: 2px; } .ds-btn-tonal:active { background: #4A3E32; }"
+    },
+    {
+      "name": "Outline Button",
+      "kind": "button",
+      "refersTo": "button-outline",
+      "description": "A tertiary action. Transparent with a 1dp hairline; the accent variant takes an orange stroke.",
+      "html": "<button class=\"ds-btn-outline\">Download</button>",
+      "css": ".ds-btn-outline { background: transparent; color: #F6F1E9; border: 1px solid #4A3E32; border-radius: 8px; padding: 9px 23px; font-family: 'Space Grotesk', 'Roboto', sans-serif; font-size: 15px; font-weight: 500; cursor: pointer; transition: border-color 100ms cubic-bezier(0.2,0,0,1), background 100ms cubic-bezier(0.2,0,0,1); } .ds-btn-outline:hover { background: #1D1813; border-color: #F57921; } .ds-btn-outline:focus-visible { outline: 2px solid #F57921; outline-offset: 2px; } .ds-btn-outline:active { background: #2E241B; }"
+    },
+    {
+      "name": "Code Snippet Chip",
+      "kind": "chip",
+      "refersTo": "chip-code",
+      "description": "A monospace label in the editor accessory toolbar. Tapping it inserts the snippet.",
+      "html": "<button class=\"ds-chip-code\">primitive_cube</button>",
+      "css": ".ds-chip-code { background: #2E241B; color: #5CC8D6; border: 1px solid #4A3E32; border-radius: 6px; padding: 4px 8px; font-family: 'Roboto Mono', 'SF Mono', monospace; font-size: 11px; font-weight: 500; letter-spacing: 0.04em; cursor: pointer; transition: background 100ms cubic-bezier(0.2,0,0,1), border-color 100ms cubic-bezier(0.2,0,0,1); } .ds-chip-code:hover { background: #263148; border-color: #5CC8D6; } .ds-chip-code:focus-visible { outline: 2px solid #5CC8D6; outline-offset: 2px; } .ds-chip-code:active { background: #4A3E32; }"
+    },
+    {
+      "name": "Panel Card",
+      "kind": "card",
+      "refersTo": "card-panel",
+      "description": "A grouped-content card. Flat, hairline border, 14dp padding. The active variant takes an orange border.",
+      "html": "<div class=\"ds-card-panel\"><div class=\"ds-card-panel__title\">TripoSR compact</div><div class=\"ds-card-panel__meta\">about 1600 MB</div></div>",
+      "css": ".ds-card-panel { background: #120F0C; border: 1px solid #4A3E32; border-radius: 12px; padding: 14px; font-family: 'Space Grotesk', 'Roboto', sans-serif; color: #F6F1E9; } .ds-card-panel__title { font-size: 16px; font-weight: 500; letter-spacing: 0.01em; } .ds-card-panel__meta { margin-top: 4px; font-family: 'Roboto Mono', monospace; font-size: 12px; color: #B3A695; } .ds-card-panel:hover { border-color: #F57921; }"
+    },
+    {
+      "name": "Text Input Field",
+      "kind": "input",
+      "refersTo": "field-input",
+      "description": "A single-line field on Slate Panel with a 1dp hairline. Focus turns the stroke orange; no glow.",
+      "html": "<input class=\"ds-field-input\" type=\"text\" placeholder=\"API key\" />",
+      "css": ".ds-field-input { background: #1D1813; color: #F6F1E9; border: 1px solid #4A3E32; border-radius: 8px; padding: 12px 14px; width: 100%; box-sizing: border-box; font-family: 'Roboto', sans-serif; font-size: 15px; letter-spacing: 0.02em; transition: border-color 100ms cubic-bezier(0.2,0,0,1); } .ds-field-input::placeholder { color: #9E9180; } .ds-field-input:hover { border-color: #3A3128; } .ds-field-input:focus { outline: none; border-color: #F57921; }"
+    },
+    {
+      "name": "Engine Badge",
+      "kind": "custom",
+      "refersTo": "badge-engine",
+      "description": "The system's only truth statement: whether native Blender 5.3 or the Kotlin preview engine produced the model on screen.",
+      "html": "<span class=\"ds-badge-engine ds-badge-engine--live\">REAL 5.3</span>",
+      "css": ".ds-badge-engine { display: inline-block; background: rgba(92, 200, 214, 0.20); color: #5CC8D6; border: 1px solid #5CC8D6; border-radius: 4px; padding: 2px 5px; font-family: 'Roboto Mono', monospace; font-size: 10px; font-weight: 700; letter-spacing: 0.05em; white-space: nowrap; } .ds-badge-engine--preview { background: rgba(245, 121, 33, 0.20); color: #F57921; border-color: #F57921; }"
+    },
+    {
+      "name": "Viewport HUD Badge",
+      "kind": "custom",
+      "refersTo": "badge-engine",
+      "description": "The floating readout inside the 3D viewport. A blurred dark pill with a cyan status dot.",
+      "html": "<div class=\"ds-hud-badge\"><span class=\"ds-hud-dot\"></span><span>BPy 3D Viewport Ready</span></div>",
+      "css": ".ds-hud-badge { display: inline-flex; align-items: center; gap: 6px; background: rgba(29, 24, 19, 0.85); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border: 1px solid rgba(92, 200, 214, 0.25); border-radius: 6px; padding: 4px 8px; font-family: 'Roboto Mono', monospace; font-size: 11px; color: #B3A695; } .ds-hud-dot { width: 6px; height: 6px; border-radius: 50%; background: #5CC8D6; flex: none; }"
+    },
+    {
+      "name": "Top App Bar",
+      "kind": "nav",
+      "refersTo": "badge-engine",
+      "description": "The app's only navigation. The mark, the app name, the engine badge, the model title, and four icon actions.",
+      "html": "<header class=\"ds-topbar\"><div class=\"ds-mark\">B</div><div class=\"ds-topbar__text\"><div class=\"ds-topbar__name\">BPy Model Lab</div><div class=\"ds-topbar__model\">Cyberpunk Motorcycle</div></div><span class=\"ds-badge-engine\">REAL 5.3</span><svg class=\"ds-topbar__icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#F6F1E9\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3v18M3 12h18\"/></svg></header>",
+      "css": ".ds-topbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: #100D0A; border-bottom: 1px solid #4A3E32; font-family: 'Space Grotesk', 'Roboto', sans-serif; } .ds-mark { width: 28px; height: 28px; flex: none; display: flex; align-items: center; justify-content: center; background: #F57921; border-radius: 6px; color: #140C06; font-size: 16px; font-weight: 800; } .ds-topbar__text { flex: 1; min-width: 0; } .ds-topbar__name { font-size: 15px; font-weight: 700; color: #F6F1E9; } .ds-topbar__model { font-size: 11px; color: #B3A695; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ds-topbar__icon { width: 18px; height: 18px; flex: none; cursor: pointer; } .ds-topbar__icon:hover { stroke: #F57921; }"
+    },
+    {
+      "name": "Code Editor",
+      "kind": "custom",
+      "refersTo": "field-input",
+      "description": "The script surface: Editor Ink, a 32dp monospace gutter, a 1dp divider, and a 12sp monospace body.",
+      "html": "<div class=\"ds-editor\"><div class=\"ds-editor__gutter\">1<br>2<br>3</div><div class=\"ds-editor__rule\"></div><pre class=\"ds-editor__code\">import bpy\nbpy.ops.mesh.primitive_cube_add()\nprint(\"cube\")</pre></div>",
+      "css": ".ds-editor { display: flex; gap: 6px; background: #090807; border: 1px solid #4A3E32; border-radius: 8px; padding: 8px; font-family: 'Roboto Mono', monospace; } .ds-editor__gutter { width: 32px; flex: none; text-align: right; color: #8A7C6C; font-size: 12px; line-height: 18px; user-select: none; } .ds-editor__rule { width: 1px; flex: none; background: #4A3E32; } .ds-editor__code { margin: 0; color: #F6F1E9; font-size: 12px; line-height: 18px; white-space: pre; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Dark Atelier",
+    "overview": "A dark atelier is a room where something is made by hand, carefully, by someone who knows the material. BPy Model Lab is that room rendered at phone scale. The app is a workbench, not a showcase: the viewport and the script sit side by side and take all the light. Everything around them — the top bar, the bottom sheets, the log panel — recedes into a quiet near-black so that the model and the code are the only two things you ever look at.\n\nThe aesthetic is professional and modern, never playful. There is no toy chrome and no bubbly shaping; buttons are flat and rectangular, surfaces are separated by a single hairline rather than a drop shadow, and type is either a geometric sans for the app's own voice or a monospace for anything a machine produced. Density is the point. This is a tool that has to fit a script, a live viewport, a log stream, and a control panel onto a six-inch screen, so it is built tight and it stays tight.\n\nThe room is warm. The ground is charcoal with brown and umber undertones — graphite, oiled wood, old steel — not a cold slate night. A cool slate-navy palette reads as generic and machine-generated, and this room is not generic: it is the one place on a phone where real Blender runs. The single cool note in the room is the signal cyan, which stays cool precisely because everything around it is warm, and which exists only to report machine state.\n\nOne idea does the heavy lifting across the whole interface: pigment is stamped with ink, not light. Every saturated fill in the app carries a near-black warm foreground rather than white, so a filled button reads as a pressed pigment chip in a workshop rather than a glowing web button. It is the visual signature of the atelier, and it happens to be the difference between a primary action that passes WCAG AA and one that fails it.",
+    "keyCharacteristics": [
+      "The viewport and the script are the only bright surfaces on screen.",
+      "The room is warm; one cool note reports machine state.",
+      "Depth is a hairline, never a shadow.",
+      "Saturated fills carry ink, never white.",
+      "Monospace marks anything the machine produced.",
+      "Flat, dense, rectangular — a workbench, not a gallery."
+    ],
+    "rules": [
+      {
+        "name": "The One Actor Rule",
+        "body": "Blender Ember is the only color that acts. Per screen it appears on one primary action and one selected state, and nowhere else. Its scarcity is the point.",
+        "section": "colors"
+      },
+      {
+        "name": "The Ink-on-Pigment Rule",
+        "body": "Every saturated fill carries Ink on Pigment, never white. Ember, signal cyan deep, success green, signal amber, and signal red all take the same near-black foreground. One rule, every filled surface, and it is why the app’s primary action is legible in daylight.",
+        "section": "colors"
+      },
+      {
+        "name": "The Hairline Rule",
+        "body": "Separation is a 1dp Hairline Umber, never a shadow and never a tonal overlay. If two surfaces must read as different, one is a step lighter.",
+        "section": "colors"
+      },
+      {
+        "name": "The Signal Rule",
+        "body": "Cyan, green, amber, and red are reserved for machine state — engine live or preview, device fit, error, success. They are never decorative and never fill a large surface.",
+        "section": "colors"
+      },
+      {
+        "name": "The Atelier Rule",
+        "body": "The ground is warm. No blue-family neutrals: no slate-navy, no cool grey, no midnight. If a new surface needs a colour, it takes its undertone from the ember and the umber, never from the cyan. The signal cyan is the only cool hue permitted, and only because it reports state.",
+        "section": "colors"
+      },
+      {
+        "name": "The Machine’s Voice Rule",
+        "body": "Anything that came out of a machine — code, logs, counts, statuses, timings, identifiers — is set in Roboto Mono. Anything the app says to a person is set in the sans.",
+        "section": "typography"
+      },
+      {
+        "name": "The One Scale Per Surface Rule",
+        "body": "A single surface does not mix the sans and the mono in the same text block. A heading is sans or mono, never a blend of the two in one line.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat-By-Default Rule",
+        "body": "Nothing casts a shadow and nothing glows. If a surface must lift, it lifts by hairline and by lightness, or not at all.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Three-Step Rule",
+        "body": "There are three surface tones and no more — ground, panel, raised — plus the recessed editor ink. A fourth tone is a bug, not a feature.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do use Blender Ember for exactly one primary action per screen, plus the selected state of whichever control is active.",
+      "Do put Ink on Pigment on every saturated fill. If you add a coloured button, it inherits the same near-black foreground.",
+      "Do separate surfaces with a 1dp Hairline Umber and a lightness step, never with a shadow.",
+      "Do set anything the machine produced — code, logs, counts, timings, statuses — in Roboto Mono.",
+      "Do hold the 8dp rhythm, using 4dp and 12dp as its half-steps inside a component.",
+      "Do keep the engine badge on screen whenever a model is visible. Honest state is part of the brand.",
+      "Do give a new neutral an undertone from the ember or the umber. Warm, always.",
+      "Do keep emoji out of the chrome and in the AI status log, where the markers (📋 plan, 🧱 script, ✂️ cut-off, ✅ clean, ⚠️ warning) are a deliberate exception that aids scanning a long stream."
+    ],
+    "donts": [
+      "Don't introduce blue-family neutrals. Slate-navy grounds and cool greys read as generic and machine-generated; the room is warm, and it stays warm.",
+      "Don't put white on a saturated fill. Ink on Pigment is the foreground for every one of them, and it is also the accessibility floor.",
+      "Don't use cyan, green, amber, or red as decoration. They are machine-state signals, and their value comes from being scarce.",
+      "Don't add shadows, glows, elevation overlays, or a fourth surface tone.",
+      "Don't round controls into pills or circles, and don't introduce a second accent hue.",
+      "Don't use playful type, oversized radii, or bubble-like surfaces. This is a professional tool.",
+      "Don't add a floating action button. The app has one primary action per context, and it lives in the top bar or as a filled button in the sheet that owns it."
+    ]
+  }
+}

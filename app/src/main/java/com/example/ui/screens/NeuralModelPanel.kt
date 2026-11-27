@@ -7,10 +7,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -33,8 +35,10 @@ import com.example.neural.TripoSrEngine
 import com.example.ui.BpyViewModel
 import com.example.ui.theme.BlenderOrange
 import com.example.ui.theme.ErrorRed
-import com.example.ui.theme.SlateCard
-import com.example.ui.theme.SlateCardBorder
+import com.example.ui.theme.PanelCharcoal
+import com.example.ui.theme.PanelDeep
+import com.example.ui.theme.HairlineUmber
+import com.example.ui.theme.InkOnPigment
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -60,13 +64,19 @@ fun NeuralModelPanel(viewModel: BpyViewModel, onDismiss: () -> Unit) {
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = SlateCard) {
+    // Deleting a model throws away a multi-gigabyte download, so it asks first.
+    val pendingDelete = ui.pendingDeleteId?.let { id ->
+        ui.variants.firstOrNull { it.variant.id == id }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = PanelCharcoal) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 32.dp)
+                .imePadding()
         ) {
             Text("On-device Image to 3D", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Text(
@@ -78,9 +88,9 @@ fun NeuralModelPanel(viewModel: BpyViewModel, onDismiss: () -> Unit) {
             val d = ui.device
             if (d != null) {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1522)),
+                    colors = CardDefaults.cardColors(containerColor = PanelDeep),
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, SlateCardBorder),
+                    border = BorderStroke(1.dp, HairlineUmber),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(Modifier.padding(14.dp)) {
@@ -127,7 +137,7 @@ fun NeuralModelPanel(viewModel: BpyViewModel, onDismiss: () -> Unit) {
                             onClick = { viewModel.setNeuralQuality(q) },
                             modifier = Modifier.weight(1f),
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-                            border = BorderStroke(1.dp, SlateCardBorder)
+                            border = BorderStroke(1.dp, HairlineUmber)
                         ) { Text(label, fontSize = 12.sp, maxLines = 1, color = TextSecondary) }
                     }
                 }
@@ -148,9 +158,9 @@ fun NeuralModelPanel(viewModel: BpyViewModel, onDismiss: () -> Unit) {
                 }
                 Spacer(Modifier.height(8.dp))
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1522)),
+                    colors = CardDefaults.cardColors(containerColor = PanelDeep),
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, if (row.active) BlenderOrange else SlateCardBorder),
+                    border = BorderStroke(1.dp, if (row.active) BlenderOrange else HairlineUmber),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(Modifier.padding(14.dp)) {
@@ -173,9 +183,9 @@ fun NeuralModelPanel(viewModel: BpyViewModel, onDismiss: () -> Unit) {
                                     ) { Text("Use this model", fontSize = 13.sp) }
                                 }
                                 OutlinedButton(
-                                    onClick = { viewModel.deleteVariant(row.variant.id) },
+                                    onClick = { viewModel.requestDeleteVariant(row.variant.id) },
                                     enabled = !ui.busy,
-                                    border = BorderStroke(1.dp, SlateCardBorder)
+                                    border = BorderStroke(1.dp, HairlineUmber)
                                 ) { Text("Delete", fontSize = 13.sp, color = TextSecondary) }
                             } else if (ui.busy && ui.downloadingId == row.variant.id) {
                                 OutlinedButton(
@@ -210,7 +220,7 @@ fun NeuralModelPanel(viewModel: BpyViewModel, onDismiss: () -> Unit) {
                 onClick = { viewModel.runNeuralBenchmark() },
                 enabled = !ui.busy,
                 modifier = Modifier.fillMaxWidth(),
-                border = BorderStroke(1.dp, SlateCardBorder)
+                border = BorderStroke(1.dp, HairlineUmber)
             ) { Text("Test my phone (takes a few seconds)", color = TextSecondary) }
             ui.benchmark?.let { Text(it, color = TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
             ui.lastRun?.let { Text(it, color = TextMuted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp)) }
@@ -224,5 +234,40 @@ fun NeuralModelPanel(viewModel: BpyViewModel, onDismiss: () -> Unit) {
                 colors = ButtonDefaults.buttonColors(containerColor = BlenderOrange)
             ) { Text(if (anyInstalled) "Choose an image" else "Download a model first") }
         }
+    }
+
+    // Confirmation before throwing away a multi-gigabyte download.
+    if (pendingDelete != null) {
+        AlertDialog(
+            onDismissRequest = { viewModel.cancelDeleteVariant() },
+            containerColor = PanelCharcoal,
+            title = {
+                Text(
+                    "Delete ${pendingDelete.variant.title}?",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    "This frees about ${pendingDelete.variant.approxBytes / 1_000_000} MB of phone storage. " +
+                        "You will have to download it again to use it.",
+                    color = TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.deleteVariant(pendingDelete.variant.id) },
+                    colors = ButtonDefaults.buttonColors(containerColor = ErrorRed)
+                ) { Text("Delete", color = InkOnPigment) }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { viewModel.cancelDeleteVariant() },
+                    border = BorderStroke(1.dp, HairlineUmber)
+                ) { Text("Keep it", color = TextSecondary) }
+            }
+        )
     }
 }

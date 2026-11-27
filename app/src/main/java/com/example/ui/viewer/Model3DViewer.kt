@@ -11,9 +11,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONObject
 
@@ -32,8 +39,29 @@ fun Model3DViewer(
 ) {
     val webViewHolder = remember { WebViewHolder() }
 
+    // The viewport is the app's output. A screen-reader user needs to know what is on it and
+    // how big it is, so the description is built from the geometry the viewer reports back
+    // rather than left as an unlabelled WebView.
+    var stats by remember { mutableStateOf(0 to 0) }
+    var loaded by remember { mutableStateOf(false) }
+
+    val viewerDescription = when {
+        !loaded -> "3D viewport. No model loaded yet."
+        stats.first > 0 ->
+            "3D viewport. Model with ${stats.first} vertices and ${stats.second} faces." +
+                if (isWireframe) " Wireframe view." else "" +
+                    if (autoRotate) " Rotating." else ""
+        else -> "3D viewport. Model loaded."
+    }
+
     Box(modifier = modifier.background(Color(0xFF0B1019))) {
         AndroidView(
+            modifier = Modifier
+                .fillMaxSize()
+                .semantics {
+                    contentDescription = viewerDescription
+                    liveRegion = LiveRegionMode.Polite
+                },
             factory = { context ->
                 WebView(context).apply {
                     setBackgroundColor(AndroidColor.TRANSPARENT)
@@ -48,12 +76,14 @@ fun Model3DViewer(
                         @JavascriptInterface
                         fun onModelStats(verts: Int, faces: Int) {
                             onModelLoaded?.invoke(verts, faces)
+                            post { stats = verts to faces; loaded = true }
                         }
 
                         @JavascriptInterface
                         fun onViewerReady() {
                             post {
                                 webViewHolder.isReady = true
+                                loaded = true
                                 webViewHolder.loadModel(meshJson, glbBase64)
                                 webViewHolder.setWireframe(isWireframe)
                                 webViewHolder.setAutoRotate(autoRotate)

@@ -7,7 +7,7 @@
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body, html {
       margin: 0; padding: 0; width: 100%; height: 100%;
-      overflow: hidden; background: #0B1019;
+      overflow: hidden; background: #090807;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
     }
     #canvas-container { width: 100%; height: 100%; position: absolute; left: 0; top: 0; }
@@ -29,15 +29,15 @@
       gap: 6px;
       font-size: 11px;
       font-family: monospace;
-      color: #94A3B8;
-      background: rgba(15, 23, 42, 0.85);
+      color: #B3A695;
+      background: rgba(29, 24, 19, 0.85);
       backdrop-filter: blur(8px);
       padding: 4px 8px;
       border-radius: 6px;
-      border: 1px solid rgba(56, 189, 248, 0.25);
+      border: 1px solid rgba(92, 200, 214, 0.25);
     }
     .hud-dot {
-      width: 6px; height: 6px; border-radius: 50%; background: #22D3EE;
+      width: 6px; height: 6px; border-radius: 50%; background: #5CC8D6;
     }
   </style>
   <script src="three.min.js"></script>
@@ -75,7 +75,7 @@
       const container = document.getElementById('canvas-container');
       
       scene = new THREE.Scene();
-      scene.background = new THREE.Color(0x0B1019);
+      scene.background = new THREE.Color(0x090807);
 
       const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
       camera = new THREE.PerspectiveCamera(40, aspect, 0.05, 1000);
@@ -83,7 +83,7 @@
 
       try {
         renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
-        renderer.setClearColor(0x0B1019, 1.0);
+        renderer.setClearColor(0x090807, 1.0);
       } catch (e) {
         document.getElementById('stats-text').innerText = "WebGL Error: " + e.message;
         return;
@@ -104,7 +104,7 @@
       controls.target.set(0, 1.2, 0);
 
       // Studio Lighting matching Model Lab
-      scene.add(new THREE.HemisphereLight(0xF8F6ED, 0x858E87, 0.7));
+      scene.add(new THREE.HemisphereLight(0xF8F1E6, 0x6B5F52, 0.7));
 
       // Procedural studio environment: without it metallic materials (chrome, steel) render black.
       try {
@@ -136,17 +136,17 @@
         console.error("environment setup failed:", e);
       }
 
-      const keyLight = new THREE.DirectionalLight(0xFFF3DC, 3.0);
+      const keyLight = new THREE.DirectionalLight(0xFFEED2, 3.0);
       keyLight.position.set(6, 12, 7);
       keyLight.castShadow = true;
       scene.add(keyLight);
 
-      const fillLight = new THREE.DirectionalLight(0xC4DED4, 1.6);
+      const fillLight = new THREE.DirectionalLight(0xD8C9B4, 1.6);
       fillLight.position.set(-6, 5, -5);
       scene.add(fillLight);
 
       // Stud/Meter Grid Ground (offset slightly below origin to prevent z-fighting with models)
-      gridHelper = new THREE.GridHelper(14, 28, 0xF57921, 0x223249);
+      gridHelper = new THREE.GridHelper(14, 28, 0xF57921, 0x3A3128);
       gridHelper.position.y = -0.005;
       gridHelper.material.depthWrite = true;
       gridHelper.renderOrder = -1;
@@ -172,7 +172,7 @@
     function createReferenceFigure() {
       const group = new THREE.Group();
       const material = new THREE.MeshStandardMaterial({
-        color: 0x38BDF8,
+        color: 0x5CC8D6,
         transparent: true,
         opacity: 0.5,
         roughness: 0.7,

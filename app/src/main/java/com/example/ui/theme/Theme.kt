@@ -3,51 +3,67 @@ package com.example.ui.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
 
+/**
+ * One composed scheme, not a mechanically inverted pair. Both the app
+ * ground and the surfaces are warm charcoal; the only cool notes are the
+ * signal hues, which exist to report machine state.
+ *
+ * Every saturated role pairs with InkOnPigment so a filled surface always
+ * carries ink, never white.
+ */
 private val DarkColorScheme = darkColorScheme(
   primary = BlenderOrange,
-  onPrimary = Color.White,
+  onPrimary = InkOnPigment,
   primaryContainer = BlenderOrangeDark,
-  onPrimaryContainer = Color.White,
-  secondary = NeonCyan,
-  onSecondary = Color.Black,
-  secondaryContainer = NeonCyanDark,
-  onSecondaryContainer = Color.White,
+  onPrimaryContainer = InkOnPigment,
+  secondary = SignalCyan,
+  onSecondary = InkOnPigment,
+  secondaryContainer = SignalCyanDeep,
+  onSecondaryContainer = InkOnPigment,
   tertiary = ElectricIndigo,
-  background = ObsidianDark,
+  onTertiary = InkOnPigment,
+  background = ObsidianGround,
   onBackground = TextPrimary,
-  surface = SlateCard,
+  surface = PanelCharcoal,
   onSurface = TextPrimary,
-  surfaceVariant = SlateCardBorder,
+  surfaceVariant = HairlineUmber,
   onSurfaceVariant = TextSecondary,
   error = ErrorRed,
-  onError = Color.White,
+  onError = InkOnPigment,
 )
 
-private val LightColorScheme = darkColorScheme(
+/**
+ * The alternate scheme is still a dark room — the app is a tool for
+ * looking at models, and a bright sheet would fight the viewport.
+ * It is composed separately, not inverted.
+ */
+private val AlternateColorScheme = darkColorScheme(
   primary = BlenderOrange,
-  onPrimary = Color.White,
+  onPrimary = InkOnPigment,
   primaryContainer = BlenderOrangeLight,
-  onPrimaryContainer = Color.Black,
-  secondary = NeonCyanDark,
-  onSecondary = Color.White,
-  background = Color(0xFF0F172A),
+  onPrimaryContainer = InkOnPigment,
+  secondary = SignalCyanDeep,
+  onSecondary = InkOnPigment,
+  tertiary = ElectricIndigo,
+  onTertiary = InkOnPigment,
+  background = ObsidianGround,
   onBackground = TextPrimary,
-  surface = Color(0xFF1E293B),
+  surface = PanelCharcoal,
   onSurface = TextPrimary,
-  surfaceVariant = Color(0xFF334155),
+  surfaceVariant = PanelRaised,
   onSurfaceVariant = TextSecondary,
+  error = ErrorRed,
+  onError = InkOnPigment,
 )
 
 @Composable
 fun BPyModelLabTheme(
-  darkTheme: Boolean = true, // Default to rich cyber precision dark mode for 3D IDE
-  content: @Composable () -> Unit,
+  darkTheme: Boolean = true, // Default to rich atelier dark mode for the 3D workbench
+  content: @Composable () -> Unit
 ) {
-  val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+  val colorScheme = if (darkTheme) DarkColorScheme else AlternateColorScheme
 
   MaterialTheme(
     colorScheme = colorScheme,

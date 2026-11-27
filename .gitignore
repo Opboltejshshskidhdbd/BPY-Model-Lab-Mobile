@@ -21,3 +21,7 @@ debug.keystore
 engine_bundle/
 engine-bundle.zip
 
+
+# Claude chat exports (personal data; the raw JSON also held a now-revoked token)
+First Chat/
+Second Chat/

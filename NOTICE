@@ -1,0 +1,78 @@
+BPy Model Lab
+Copyright (C) 2026 Opboltejshshskidhdbd and contributors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with
+this program. If not, see <https://www.gnu.org/licenses/>.
+
+---
+
+Third-party components bundled or used by this project
+=====================================================
+
+Blender
+-------
+Blender is Copyright (C) the Blender Foundation and contributors, and is
+licensed under the GNU General Public License, version 3 or later.
+https://www.blender.org
+
+The Android port this project builds against is the community fork maintained by
+simfeo:
+    https://github.com/simfeo/blender  (branch: android)
+
+BPy Model Lab ships a headless build of that port as native libraries inside
+the APK. Because those libraries are GPL-licensed, this application is
+distributed under the GNU General Public License version 3.
+
+The corresponding source for the bundled Blender engine is available publicly:
+  - the upstream fork the engine is built from
+    https://github.com/Opboltejshshskidhdbd/blender
+  - the community fork it derives from
+    https://github.com/simfeo/blender
+  - the build recipe that turns it into the bundled native libraries
+    see docs/ENGINE.md in this repository
+
+Blender is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE.
+
+ONNX Runtime
+------------
+ONNX Runtime for Android is MIT licensed.
+    https://github.com/microsoft/onnxruntime
+
+three.js, OrbitControls, GLTFLoader
+-----------------------------------
+three.js is MIT licensed.
+    https://github.com/mrdoob/three.js
+
+Jetpack Compose, AndroidX, Room
+--------------------------------
+Apache License 2.0
+    https://www.apache.org/licenses/LICENSE-2.0
+
+Firebase, OkHttp, Moshi
+------------------------
+Apache License 2.0 (Firebase) and The Apache Software License, Version 2.0
+(OkHttp, Moshi).
+
+Hugging Face model repository (TripoSR ONNX exports)
+------------------------------------------------------
+The ONNX model files downloaded by the app are distributed under the terms of
+their respective repositories on Hugging Face. Their licences are stated in
+those repositories and apply to the downloaded weights, not to this source
+code.
+
+Example scripts
+---------------
+The Blender scripts under Example/ and app/src/main/assets/examples/ were
+authored for this project and are distributed under the same GPL-3.0 licence as
+the rest of the repository.

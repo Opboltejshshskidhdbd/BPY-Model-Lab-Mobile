@@ -2,28 +2,55 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
+// ================================================================
+//  THE DARK ATELIER
+//  A warm charcoal ground, one ember accent, and a small set of
+//  signal hues that only ever report machine state.
+//
+//  The neutral family carries brown and umber undertones on purpose:
+//  a cool slate-navy ground reads as generic and machine-generated.
+//  Nothing here is blue-family except the signal cyan, which stays
+//  the one cool note in a warm room.
+//
+//  Saturated fills carry INK, not white (the Ink-on-Pigment Rule).
+// ================================================================
+
+// ---- Accent: the one acting colour --------------------------------
+// ---- Blender Ember is canonical Blender orange. It is unchanged. --
 val BlenderOrange = Color(0xFFF57921)
 val BlenderOrangeDark = Color(0xFFD6600B)
 val BlenderOrangeLight = Color(0xFFFF9E59)
 
-val NeonCyan = Color(0xFF22D3EE)
-val NeonCyanDark = Color(0xFF0891B2)
+/**
+ * The foreground for every saturated fill. Near-black with a warm
+ * undertone, so a filled button reads as pigment stamped with ink.
+ * On Blender Ember this measures 7.04:1 — the old white-on-ember
+ * pairing measured 2.75:1 and failed WCAG AA.
+ */
+val InkOnPigment = Color(0xFF140C06)
 
-val CyberBlue = Color(0xFF38BDF8)
-val ElectricIndigo = Color(0xFF818CF8)
+// ---- Neutrals: warm charcoal and umber ----------------------------
+val ObsidianGround = Color(0xFF100D0A)
+val PanelCharcoal = Color(0xFF1D1813)
+val PanelRaised = Color(0xFF2E241B)
 
-val ObsidianDark = Color(0xFF0A0E17)
-val SlateCard = Color(0xFF131A28)
-val SlateCardBorder = Color(0xFF1E283D)
-val SlateCardElevated = Color(0xFF1C2538)
+/** A deeper panel for grouped content that needs to sit below the surface. */
+val PanelDeep = Color(0xFF120F0C)
+val HairlineUmber = Color(0xFF4A3E32)
+val EditorBackground = Color(0xFF090807)
+val EditorLineNumber = Color(0xFF8A7C6C)
 
-val EditorBackground = Color(0xFF0B1019)
-val EditorLineNumber = Color(0xFF4A5568)
+// ---- Text: warm off-white through warm muted ----------------------
+val TextPrimary = Color(0xFFF6F1E9)
+val TextSecondary = Color(0xFFB3A695)
+val TextMuted = Color(0xFF9E9180)
 
-val SuccessGreen = Color(0xFF10B981)
-val ErrorRed = Color(0xFFEF4444)
-val WarningAmber = Color(0xFFF59E0B)
+// ---- Signals: machine state only ----------------------------------
+// ---- Muted enough to read as instrumentation, not as a game HUD. --
+val SignalCyan = Color(0xFF5CC8D6)
+val SignalCyanDeep = Color(0xFF358C99)
+val ElectricIndigo = Color(0xFF9A8ED6)
 
-val TextPrimary = Color(0xFFF1F5F9)
-val TextSecondary = Color(0xFF94A3B8)
-val TextMuted = Color(0xFF64748B)
+val SuccessGreen = Color(0xFF5FBE8E)
+val WarningAmber = Color(0xFFD9A13B)
+val ErrorRed = Color(0xFFE15B4E)

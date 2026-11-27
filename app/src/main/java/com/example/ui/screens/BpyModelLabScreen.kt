@@ -1,10 +1,10 @@
 package com.example.ui.screens
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,7 +15,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.RotateRight
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -25,23 +27,211 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.consume
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ai.AiProvider
 import com.example.engine.BpyTemplate
-import com.example.engine.BpyTemplates
 import com.example.ui.BpyViewModel
+import com.example.ui.MAX_TITLE_LEN
 import com.example.ui.ViewMode
 import com.example.ui.theme.*
+import com.example.ui.theme.InkOnPigment
 import com.example.ui.viewer.Model3DViewer
+
+// ---------------------------------------------------------------------
+//  Python / bpy syntax highlighting
+//  A single-pass scanner: one text style per token kind, mapped to the
+//  palette so the editor reads in the atelier's own colours.
+// ---------------------------------------------------------------------
+
+/** Python keywords and the BPY helper library's control vocabulary. */
+private val PYTHON_KEYWORDS = setOf(
+    "and", "as", "assert", "async", "await", "break", "class", "continue",
+    "def", "del", "elif", "else", "except", "finally", "for", "from",
+    "global", "if", "import", "in", "is", "lambda", "nonlocal", "not",
+    "or", "pass", "raise", "return", "try", "while", "with", "yield",
+    "False", "None", "True"
+)
+
+/** Names that carry meaning in bpy scripts but are not keywords. */
+private val PYTHON_BUILTINS = setOf(
+    "print", "len", "range", "int", "float", "str", "list", "dict",
+    "set", "tuple", "abs", "min", "max", "round", "sorted", "sum",
+    "enumerate", "zip", "map", "filter", "isinstance", "type",
+    "Vector", "Euler", "Quaternion", "Matrix", "random"
+)
+
+private val KEYWORD_STYLE = SpanStyle(color = BlenderOrange, fontWeight = FontWeight.Medium)
+private val BUILTIN_STYLE = SpanStyle(color = ElectricIndigo)
+private val STRING_STYLE = SpanStyle(color = SignalCyan)
+private val COMMENT_STYLE = SpanStyle(color = TextMuted, fontStyle = FontStyle.Italic)
+private val NUMBER_STYLE = SpanStyle(color = SignalGreen)
+private val IDENTIFIER_STYLE = SpanStyle(color = TextPrimary)
+
+/**
+ * Colours a Python script for the editor. Deliberately simple — no regex
+ * state machine, no bracket balancing — so it stays fast on a phone for a
+ * 2,000-line script, and so a token can never be styled twice.
+ *
+ * Colour is not the only code here: comments are also italic, so a reader
+ * who cannot distinguish green from cyan still sees structure.
+ */
+private fun highlightPython(code: String): AnnotatedString {
+    val builder = AnnotatedString.Builder()
+    builder.append(code)
+    val length = code.length
+
+    var index = 0
+    while (index < length) {
+        val c = code[index]
+
+        // ---- comments run to end of line --------------------------------
+        if (c == '#') {
+            val end = code.indexOf('\n', index).let { if (it == -1) length else it }
+            builder.addStyle(COMMENT_STYLE, index, end)
+            index = end
+            continue
+        }
+
+        // ---- strings: quote, triple-quote, prefix, then consume ----------
+        if (c == '"' || c == '\'' || c == 'f' || c == 'r' || c == 'F' || c == 'R') {
+            // Find an opening quote, allowing a one-character string prefix.
+            var quoteStart = index
+            var quoteChar = c
+            if (c != '"' && c != '\'') {
+                val next = code.getOrNull(index + 1)
+                if (next == '"' || next == '\'') {
+                    quoteChar = next
+                    quoteStart = index + 1
+                } else {
+                    index++
+                    continue
+                }
+            }
+            // Triple-quoted strings swallow newlines; plain strings do not.
+            val triple = code.getOrNull(quoteStart + 1) == quoteChar && code.getOrNull(quoteStart + 2) == quoteChar
+            val searchFrom = if (triple) quoteStart + 3 else quoteStart + 1
+            val end = when (triple) {
+                true -> code.indexOf("$quoteChar$quoteChar$quoteChar", searchFrom)
+                false -> {
+                    // A plain string ends at the matching quote or the end of the line.
+                    var i = searchFrom
+                    var result = -1
+                    while (i < length) {
+                        if (code[i] == '\n') break
+                        if (code[i] == quoteChar && code[i - 1] != '\\') { result = i + 1; break }
+                        i++
+                    }
+                    result
+                }
+            }
+            val stringEnd = if (end == -1) length else if (triple) end + 3 else end
+            builder.addStyle(STRING_STYLE, index, stringEnd.coerceAtMost(length))
+            index = stringEnd.coerceAtMost(length)
+            continue
+        }
+
+        // ---- numbers -----------------------------------------------------
+        if (c.isDigit()) {
+            var end = index
+            while (end < length && (code[end].isDigit() || code[end] == '.' ||
+                        code[end] == '_' || code[end].lowercaseChar() == 'e' ||
+                        code[end] == 'x' || code[end] == 'b' || code[end] == 'o' ||
+                        (code[end].isHexDigit() && end > index + 1 && (code[index + 1] == 'x')))) {
+                end++
+            }
+            builder.addStyle(NUMBER_STYLE, index, end)
+            index = end
+            continue
+        }
+
+        // ---- identifiers: keywords, builtins, everything else ------------
+        if (c.isLetter() || c == '_') {
+            var end = index
+            while (end < length && (code[end].isLetterOrDigit() || code[end] == '_')) end++
+            val word = code.substring(index, end)
+            val style = when {
+                word in PYTHON_KEYWORDS -> KEYWORD_STYLE
+                // dotted access (bpy.data.meshes) or a call site reads as a builtin
+                word in PYTHON_BUILTINS -> BUILTIN_STYLE
+                else -> null
+            }
+            if (style != null) builder.addStyle(style, index, end)
+            index = end
+            continue
+        }
+
+        index++
+    }
+    return builder.toAnnotatedString()
+}
+
+// The editor's snippet lists are fixed data, not state. They used to be rebuilt on
+// every recomposition of the editor.
+private val HELPER_SNIPPETS = listOf(
+    "cube" to "cube(\"Name\", (0, 0, 1), (1, 1, 1), MAT)",
+    "cylinder" to "cylinder(\"Name\", (0, 0, 1), radius=0.4, depth=1.4, mat=MAT)",
+    "cone" to "cone(\"Name\", (0, 0, 1), radius1=0.8, radius2=0.2, depth=1.0, mat=MAT)",
+    "sphere" to "uv_sphere(\"Name\", (0, 0, 1), radius=0.5, mat=MAT)",
+    "torus" to "torus(\"Name\", (0, 0, 1), major_radius=1.2, minor_radius=0.25, mat=MAT)",
+    "beam" to "beam(\"Name\", (0, 0, 0), (0, 0, 1), width=0.1, mat=MAT)",
+    "limb" to "limb(\"Name\", (0, 0, 0), (0, 0, 1), r1=0.1, r2=0.04, mat=MAT)",
+    "loft" to "loft(\"Body\", [section((0, y, 0.7), w, h, axis=\"Y\", power=3) for y, w, h in stations], MAT)",
+    "sweep" to "sweep(\"Arm\", [shoulder, elbow, hand], [0.07, 0.05, 0.035], MAT)",
+    "prism" to "prism(\"Plate\", [(0, 0), (1, 0), (0.5, 1)], depth=0.05, mat=MAT)",
+    "ring" to "ring(\"Hoop\", (0, 0, 1), radius=1.0, mat=MAT)",
+    "profile" to "parametric_profile([(0, 0.2), (0.5, 0.4), (1, 0.15)], segments=24, mat=MAT)",
+    "make_mat" to "MAT = make_mat(\"Steel\", (0.6, 0.62, 0.68), metallic=0.9, roughness=0.35)",
+    "make_pbr" to "MAT = make_pbr(\"Carbon\", \"carbon\", (0.1, 0.1, 0.12), (0.05, 0.05, 0.06), metallic=0.8, roughness=0.2)",
+    "mirror_x" to "other_side = mirror_x(part, \"PartLeft\")"
+)
+
+private val RAW_BPY_SNIPPETS = listOf(
+    "bpy.ops." to "bpy.ops.",
+    "from_pydata" to "mesh = bpy.data.meshes.new(\"Mesh\")\nmesh.from_pydata(vertices, [], faces)",
+    "material" to "mat = bpy.data.materials.new(\"Name\")\nmat.diffuse_color = (0.8, 0.2, 0.1, 1.0)",
+    "export" to "bpy.ops.export_scene.gltf(filepath=\"/sdcard/model.glb\")"
+)
+
+private val PYTHON_SNIPPETS = listOf(
+    "for i in range" to "for i in range(8):\n    ",
+    "if / else" to "if condition:\n    ",
+    "def" to "def name():\n    ",
+    "math.cos" to "math.cos()",
+    "math.sin" to "math.sin()",
+    "TAB" to "    ",
+    "(" to "(",
+    ")" to ")",
+    "=" to " = ",
+    ":" to ":\n    "
+)
+
+// The first group is the library the engine preloads; the rest are grouped behind it.
+item(key = "group_helpers") {
+    Text(
+        "HELPERS",
+        color = TextMuted,
+        fontSize = 10.sp,
+        fontFamily = RobotoMonoFontFamily,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+    )
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,6 +245,11 @@ fun BpyModelLabScreen(
     val viewMode by viewModel.viewMode.collectAsState()
     val isExecuting by viewModel.isExecuting.collectAsState()
     val executionResult by viewModel.executionResult.collectAsState()
+    val renderedResult by viewModel.renderedResult.collectAsState()
+    val runNotice by viewModel.runNotice.collectAsState()
+    val canUndo by viewModel.canUndo.collectAsState()
+    val canRedo by viewModel.canRedo.collectAsState()
+    val viewportWeight by viewModel.viewportWeight.collectAsState()
 
     // 3D Viewport Controls State
     val isWireframe by viewModel.isWireframe.collectAsState()
@@ -71,13 +266,14 @@ fun BpyModelLabScreen(
     val showExportDialog by viewModel.showExportDialog.collectAsState()
     val showRobloxPanel by viewModel.showRobloxPanel.collectAsState()
     val showLibraryPanel by viewModel.showLibraryPanel.collectAsState()
+    val showPhotoSurface by viewModel.showPhotoSurface.collectAsState()
     val isNativeAvailable = viewModel.isNativeAvailable
     val executionStatus by viewModel.executionStatus.collectAsState()
     val canFallbackToPreview by viewModel.canFallbackToPreview.collectAsState()
 
     Scaffold(
-        modifier = modifier.fillMaxSize().background(ObsidianDark),
-        containerColor = ObsidianDark,
+        modifier = modifier.fillMaxSize().background(ObsidianGround),
+        containerColor = ObsidianGround,
         topBar = {
             TopAppBar(
                 title = {
@@ -94,7 +290,7 @@ fun BpyModelLabScreen(
                         ) {
                             Text(
                                 "B",
-                                color = Color.White,
+                                color = InkOnPigment,
                                 fontWeight = FontWeight.Black,
                                 fontSize = 16.sp,
                                 fontFamily = SpaceGroteskFontFamily
@@ -112,13 +308,13 @@ fun BpyModelLabScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Surface(
-                                    color = if (isNativeAvailable) NeonCyan.copy(alpha = 0.2f) else BlenderOrange.copy(alpha = 0.2f),
+                                    color = if (isNativeAvailable) SignalCyan.copy(alpha = 0.2f) else BlenderOrange.copy(alpha = 0.2f),
                                     shape = RoundedCornerShape(4.dp),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, if (isNativeAvailable) NeonCyan else BlenderOrange)
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, if (isNativeAvailable) SignalCyan else BlenderOrange)
                                 ) {
                                     Text(
                                         text = if (isNativeAvailable) "REAL 5.3" else "PREVIEW",
-                                        color = if (isNativeAvailable) NeonCyan else BlenderOrange,
+                                        color = if (isNativeAvailable) SignalCyan else BlenderOrange,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         fontFamily = RobotoMonoFontFamily,
@@ -159,19 +355,7 @@ fun BpyModelLabScreen(
                                 ViewMode.VIEWER_ONLY -> Icons.Default.ViewInAr
                             },
                             contentDescription = "Switch View Mode",
-                            tint = NeonCyan
-                        )
-                    }
-
-                    // Roblox Prep Pipeline
-                    IconButton(
-                        onClick = { viewModel.setShowRobloxPanel(true) },
-                        modifier = Modifier.testTag("roblox_panel_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ViewInAr,
-                            contentDescription = "Roblox Pipeline",
-                            tint = TextPrimary
+                            tint = SignalCyan
                         )
                     }
 
@@ -212,7 +396,7 @@ fun BpyModelLabScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = SlateCard,
+                    containerColor = PanelCharcoal,
                     titleContentColor = TextPrimary
                 )
             )
@@ -221,8 +405,8 @@ fun BpyModelLabScreen(
             if (isExecuting) {
                 ExtendedFloatingActionButton(
                     onClick = { viewModel.cancelExecution() },
-                    containerColor = Color.Red,
-                    contentColor = Color.White,
+                    containerColor = ErrorRed,
+                    contentColor = InkOnPigment,
                     icon = {
                         Icon(Icons.Default.Stop, contentDescription = "Cancel")
                     },
@@ -241,7 +425,7 @@ fun BpyModelLabScreen(
                 ExtendedFloatingActionButton(
                     onClick = { viewModel.executeCurrentScript() },
                     containerColor = BlenderOrange,
-                    contentColor = Color.White,
+                    contentColor = InkOnPigment,
                     icon = {
                         Icon(Icons.Default.PlayArrow, contentDescription = "Run Script")
                     },
@@ -263,56 +447,106 @@ fun BpyModelLabScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(ObsidianDark)
+                .background(ObsidianGround)
+                // When the code editor takes the keyboard, the split shrinks rather than
+                // letting the keyboard cover the field being typed into.
+                .imePadding()
         ) {
             when (viewMode) {
                 ViewMode.SPLIT -> {
-                    // 3D Viewport (Top half)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(0.48f)
-                            .border(1.dp, SlateCardBorder)
-                    ) {
-                        Model3DViewer(
-                            meshJson = executionResult?.meshJson,
-                            glbBase64 = executionResult?.glbBase64,
-                            isWireframe = isWireframe,
-                            autoRotate = autoRotate,
-                            showGrid = showGrid,
-                            showReferenceDummy = showRefDummy,
-                            cameraPreset = cameraPreset,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        ViewportControlsOverlay(
-                            isWireframe = isWireframe,
-                            autoRotate = autoRotate,
-                            showGrid = showGrid,
-                            showRefDummy = showRefDummy,
-                            activePreset = cameraPreset,
-                            onToggleWireframe = { viewModel.toggleWireframe() },
-                            onToggleAutoRotate = { viewModel.toggleAutoRotate() },
-                            onToggleGrid = { viewModel.toggleGrid() },
-                            onToggleRefDummy = { viewModel.toggleRefDummy() },
-                            onSelectPreset = { viewModel.setCameraPreset(it) },
-                            onShowLogs = { viewModel.setShowLogsDrawer(true) },
-                            result = executionResult,
-                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
-                        )
-                    }
+                    // The split is draggable: a user debugging a long script wants the editor
+                    // large, a user admiring a model wants the viewport large. A fixed guess
+                    // serves neither well.
+                    var splitHeightPx by remember { 0 }
+                    var draggingSplit by remember { false }
 
-                    // Script Editor (Bottom half)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(0.52f)
-                    ) {
-                        ScriptEditorSection(
-                            code = currentCode,
-                            onCodeChange = { viewModel.updateCode(it) },
-                            onInsertSnippet = { viewModel.insertSnippet(it) },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        // 3D Viewport (Top)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(viewportWeight)
+                                .border(1.dp, HairlineUmber)
+                        ) {
+                            Model3DViewer(
+                                meshJson = renderedResult?.meshJson,
+                                glbBase64 = renderedResult?.glbBase64,
+                                isWireframe = isWireframe,
+                                autoRotate = autoRotate,
+                                showGrid = showGrid,
+                                showReferenceDummy = showRefDummy,
+                                cameraPreset = cameraPreset,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            ViewportControlsOverlay(
+                                isWireframe = isWireframe,
+                                autoRotate = autoRotate,
+                                showGrid = showGrid,
+                                showRefDummy = showRefDummy,
+                                activePreset = cameraPreset,
+                                onToggleWireframe = { viewModel.toggleWireframe() },
+                                onToggleAutoRotate = { viewModel.toggleAutoRotate() },
+                                onToggleGrid = { viewModel.toggleGrid() },
+                                onToggleRefDummy = { viewModel.toggleRefDummy() },
+                                onSelectPreset = { viewModel.setCameraPreset(it) },
+                                onShowLogs = { viewModel.setShowLogsDrawer(true) },
+                                result = executionResult,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
+                            )
+                        }
+
+                        // ---- the draggable divider --------------------------------
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(14.dp)
+                                .background(PanelCharcoal)
+                                .pointerInput(Unit) {
+                                    detectDragGestures(
+                                        onDragStart = { draggingSplit = true },
+                                        onDragEnd = {
+                                            draggingSplit = false
+                                            if (splitHeightPx > 0) {
+                                                val total = size.height.toFloat().coerceAtLeast(1f)
+                                                viewModel.setViewportWeight(splitHeightPx / total)
+                                            }
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            splitHeightPx += dragAmount.y.toInt()
+                                            splitHeightPx = splitHeightPx.coerceAtLeast(80)
+                                        }
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            // A visible grip, so the divider reads as draggable.
+                            Box(
+                                modifier = Modifier
+                                    .width(36.dp)
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(if (draggingSplit) BlenderOrange else HairlineUmber)
+                            )
+                        }
+
+                        // Script Editor (Bottom)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f - viewportWeight)
+                        ) {
+                            ScriptEditorSection(
+                                code = currentCode,
+                                onCodeChange = { viewModel.updateCode(it) },
+                                onInsertSnippet = { viewModel.insertSnippet(it) },
+                                canUndo = canUndo,
+                                canRedo = canRedo,
+                                onUndo = { viewModel.undo() },
+                                onRedo = { viewModel.redo() },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
                 }
 
@@ -321,6 +555,10 @@ fun BpyModelLabScreen(
                         code = currentCode,
                         onCodeChange = { viewModel.updateCode(it) },
                         onInsertSnippet = { viewModel.insertSnippet(it) },
+                        canUndo = canUndo,
+                        canRedo = canRedo,
+                        onUndo = { viewModel.undo() },
+                        onRedo = { viewModel.redo() },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -328,8 +566,8 @@ fun BpyModelLabScreen(
                 ViewMode.VIEWER_ONLY -> {
                     Box(modifier = Modifier.fillMaxSize()) {
                         Model3DViewer(
-                            meshJson = executionResult?.meshJson,
-                            glbBase64 = executionResult?.glbBase64,
+                            meshJson = renderedResult?.meshJson,
+                            glbBase64 = renderedResult?.glbBase64,
                             isWireframe = isWireframe,
                             autoRotate = autoRotate,
                             showGrid = showGrid,
@@ -359,6 +597,23 @@ fun BpyModelLabScreen(
     }
 
     // Panels
+    if (showPhotoSurface) {
+        // The Photo → 3D surface owns the whole screen: it is a different task from
+        // browsing scripts, so it does not live inside a sheet.
+        PhotoTo3DScreen(
+            viewModel = viewModel,
+            onBack = { viewModel.closePhotoSurface() }
+        )
+        return
+    }
+
+    // System Back must close the Photo → 3D surface, not exit the app. Material's
+    // ModalBottomSheet handles its own dismissal; a hand-built full-screen destination
+    // has to opt in.
+    BackHandler(enabled = showPhotoSurface) {
+        viewModel.closePhotoSurface()
+    }
+
     if (showNeuralPanel) {
         NeuralModelPanel(
             viewModel = viewModel,
@@ -390,6 +645,7 @@ fun BpyModelLabScreen(
     if (showLogsDrawer) {
         LogsBottomSheet(
             result = executionResult,
+            notice = runNotice,
             canFallbackToPreview = canFallbackToPreview,
             onRunPreview = {
                 viewModel.executePreviewMode()
@@ -431,9 +687,9 @@ fun ViewportControlsOverlay(
     ) {
         // Camera Presets Row
         Surface(
-            color = SlateCard.copy(alpha = 0.9f),
+            color = PanelCharcoal,
             shape = RoundedCornerShape(8.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, SlateCardBorder)
+            border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber)
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
@@ -445,80 +701,199 @@ fun ViewportControlsOverlay(
                     Text(
                         text = label,
                         color = if (isSelected) BlenderOrange else TextSecondary,
-                        fontSize = 10.sp,
+                        // 11sp is the label size everywhere else; 10sp was the smallest text in the app.
+                        fontSize = 11.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                         fontFamily = RobotoMonoFontFamily,
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
-                            .background(if (isSelected) SlateCardElevated else Color.Transparent)
+                            .background(if (isSelected) PanelRaised else Color.Transparent)
                             .clickable { onSelectPreset(key) }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .padding(horizontal = 7.dp, vertical = 6.dp)
                     )
                 }
             }
         }
 
         // Action Buttons Row
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            // Reference Dummy Figure (Roblox Scale dummy)
-            FilledTonalIconButton(
-                onClick = onToggleRefDummy,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = if (showRefDummy) NeonCyanDark else SlateCard.copy(alpha = 0.9f),
-                    contentColor = if (showRefDummy) Color.White else TextPrimary
-                ),
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(Icons.Outlined.Person, contentDescription = "Reference Dummy", modifier = Modifier.size(16.dp))
-            }
+        // One rule for every toggle in this row: ON is a Blender Ember fill with an ink glyph,
+        // OFF is a flat Panel Charcoal fill with a bone glyph. It matches the camera preset row
+        // above, the active library card, and the template tab.
+        //
+        // Each control carries a text label. A grid-of-four glyphs is not guessable — nobody
+        // knows Grid4x4 means wireframe until they have pressed it.
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            ViewportToggle(
+                icon = Icons.Outlined.Person,
+                label = "Scale",
+                on = showRefDummy,
+                onClick = onToggleRefDummy
+            )
+            ViewportToggle(
+                icon = Icons.Outlined.GridOn,
+                label = "Grid",
+                on = showGrid,
+                onClick = onToggleGrid
+            )
+            ViewportToggle(
+                icon = Icons.Outlined.Grid4x4,
+                label = "Wire",
+                on = isWireframe,
+                onClick = onToggleWireframe
+            )
+            ViewportToggle(
+                icon = Icons.AutoMirrored.Outlined.RotateRight,
+                label = "Spin",
+                on = autoRotate,
+                onClick = onToggleAutoRotate
+            )
 
-            // Ground Grid Toggle
-            FilledTonalIconButton(
-                onClick = onToggleGrid,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = if (showGrid) SlateCardElevated else SlateCard.copy(alpha = 0.6f),
-                    contentColor = if (showGrid) NeonCyan else TextMuted
-                ),
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(Icons.Outlined.GridOn, contentDescription = "Grid", modifier = Modifier.size(16.dp))
+            // Console Logs — an action, not a toggle, so it never takes the active ember fill.
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                FilledTonalIconButton(
+                    onClick = onShowLogs,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = PanelCharcoal,
+                        contentColor = TextPrimary
+                    ),
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(Icons.Outlined.Terminal, contentDescription = "Execution logs", modifier = Modifier.size(18.dp))
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    "Logs",
+                    color = TextMuted,
+                    fontSize = 10.sp,
+                    fontFamily = RobotoMonoFontFamily
+                )
             }
+        }
+    }
+}
 
-            // Wireframe Toggle
-            FilledTonalIconButton(
-                onClick = onToggleWireframe,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = if (isWireframe) BlenderOrange else SlateCard.copy(alpha = 0.9f),
-                    contentColor = if (isWireframe) Color.White else TextPrimary
-                ),
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(Icons.Outlined.Grid4x4, contentDescription = "Wireframe", modifier = Modifier.size(16.dp))
-            }
+/**
+ * A viewport toggle: an icon button with its name underneath, so the control is legible
+ * without having to guess what the glyph means. The label is the same word the camera
+ * row and the docs use.
+ */
+@Composable
+private fun ViewportToggle(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    on: Boolean,
+    onClick: () -> Unit
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        FilledTonalIconButton(
+            onClick = onClick,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = if (on) BlenderOrange else PanelCharcoal,
+                contentColor = if (on) InkOnPigment else TextPrimary
+            ),
+            modifier = Modifier.size(48.dp)
+        ) {
+            Icon(icon, contentDescription = label, modifier = Modifier.size(18.dp))
+        }
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            label,
+            color = if (on) BlenderOrange else TextMuted,
+            fontSize = 10.sp,
+            fontFamily = RobotoMonoFontFamily,
+            maxLines = 1
+        )
+    }
+}
 
-            // Auto-Rotate Toggle
-            FilledTonalIconButton(
-                onClick = onToggleAutoRotate,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = if (autoRotate) NeonCyanDark else SlateCard.copy(alpha = 0.9f),
-                    contentColor = if (autoRotate) Color.White else TextPrimary
-                ),
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(Icons.AutoMirrored.Outlined.RotateRight, contentDescription = "Auto Rotate", modifier = Modifier.size(16.dp))
-            }
+/**
+ * One contextual hint: a short label and the sentence that explains why it matters.
+ * Used only on first run, and only where the fact is otherwise invisible.
+ */
+@Composable
+private fun HintLine(text: String, label: String) {
+    Row(verticalAlignment = Alignment.Top) {
+        Icon(
+            Icons.Outlined.Lightbulb,
+            contentDescription = null,
+            tint = WarningAmber,
+            modifier = Modifier.size(14.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Column {
+            Text(
+                label,
+                color = TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(text, color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
+        }
+    }
+}
 
-            // Console Logs
-            FilledTonalIconButton(
-                onClick = onShowLogs,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = SlateCard.copy(alpha = 0.9f),
-                    contentColor = TextPrimary
-                ),
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(Icons.Outlined.Terminal, contentDescription = "Logs", modifier = Modifier.size(16.dp))
-            }
+/**
+ * A snippet chip in the editor's accessory toolbar. Tapping it inserts the snippet
+ * at the cursor as one undoable step.
+ */
+@Composable
+private fun EditorSnippetChip(label: String, snippet: String, onInsert: (String) -> Unit) {
+    Surface(
+        onClick = { onInsert(snippet) },
+        shape = RoundedCornerShape(6.dp),
+        color = PanelRaised,
+        border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber)
+    ) {
+        Text(
+            label,
+            color = SignalCyan,
+            fontSize = 11.sp,
+            fontFamily = RobotoMonoFontFamily,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}
+
+/**
+ * A toolbar action that looks like the snippet chips but carries an icon and can be disabled.
+ * Used for undo and redo at the head of the editor's accessory toolbar.
+ */
+@Composable
+private fun EditorToolbarAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(6.dp),
+        color = PanelRaised,
+        border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                modifier = Modifier.size(14.dp),
+                tint = if (enabled) SignalCyan else TextMuted
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                label,
+                color = if (enabled) SignalCyan else TextMuted,
+                fontSize = 11.sp,
+                fontFamily = RobotoMonoFontFamily,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }
@@ -528,6 +903,10 @@ fun ScriptEditorSection(
     code: String,
     onCodeChange: (String) -> Unit,
     onInsertSnippet: (String) -> Unit,
+    canUndo: Boolean = false,
+    canRedo: Boolean = false,
+    onUndo: () -> Unit = {},
+    onRedo: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -539,46 +918,62 @@ fun ScriptEditorSection(
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(SlateCard)
+                .background(PanelCharcoal)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            val snippets = listOf(
-                "bpy." to "bpy.",
-                "primitive_cube" to "bpy.ops.mesh.primitive_cube_add(size=2.0, location=(0, 0, 1.0))",
-                "primitive_cylinder" to "bpy.ops.mesh.primitive_cylinder_add(radius=0.4, depth=1.4, location=(0, 0, 0.7))",
-                "primitive_cone" to "bpy.ops.mesh.primitive_cone_add(radius1=0.8, radius2=0.2, depth=1.0, location=(0, 0, 1.2))",
-                "primitive_sphere" to "bpy.ops.mesh.primitive_uv_sphere_add(radius=1.0, location=(0, 0, 1.0))",
-                "primitive_torus" to "bpy.ops.mesh.primitive_torus_add(major_radius=1.2, minor_radius=0.25, location=(0, 0, 1.2))",
-                "bottle_body" to "bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=0.4, depth=1.3, location=(0, 0, 0.95))",
-                "bottle_shoulder" to "bpy.ops.mesh.primitive_cone_add(vertices=24, radius1=0.4, radius2=0.15, depth=0.6, location=(0, 0, 1.9))",
-                "from_pydata" to "mesh = bpy.data.meshes.new(\"Mesh\")\nmesh.from_pydata(vertices, [], faces)",
-                "for i in range" to "for i in range(8):\n    ",
-                "math.cos" to "math.cos()",
-                "math.sin" to "math.sin()",
-                "TAB" to "    ",
-                "(" to "(",
-                ")" to ")",
-                "=" to " = ",
-                ":" to ":\n    "
-            )
+            // Undo and redo lead the toolbar: on a phone they are the difference between a
+            // typo and losing a 200-line script.
+            item(key = "undo") {
+                EditorToolbarAction(
+                    icon = Icons.AutoMirrored.Outlined.Undo,
+                    label = "Undo",
+                    enabled = canUndo,
+                    onClick = onUndo
+                )
+            }
+            item(key = "redo") {
+                EditorToolbarAction(
+                    icon = Icons.AutoMirrored.Outlined.Redo,
+                    label = "Redo",
+                    enabled = canRedo,
+                    onClick = onRedo
+                )
+            }
 
-            items(snippets) { (label, snippet) ->
-                Surface(
-                    onClick = { onInsertSnippet(snippet) },
-                    shape = RoundedCornerShape(6.dp),
-                    color = SlateCardElevated,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, SlateCardBorder)
-                ) {
-                    Text(
-                        label,
-                        color = NeonCyan,
-                        fontSize = 11.sp,
-                        fontFamily = RobotoMonoFontFamily,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
+            // The helper library is the app's own API. Teaching raw bpy.ops here would push the
+            // user toward the calls the engine's helpers already replace, and the calls the AI
+            // is told to avoid. These are the ones the preloaded library exposes.
+            items(HELPER_SNIPPETS, key = { it.first }) { (label, snippet) ->
+                EditorSnippetChip(label, snippet, onInsertSnippet)
+            }
+
+            item(key = "group_bpy") {
+                Text(
+                    "RAW BPY",
+                    color = TextMuted,
+                    fontSize = 10.sp,
+                    fontFamily = RobotoMonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                )
+            }
+            items(RAW_BPY_SNIPPETS, key = { it.first }) { (label, snippet) ->
+                EditorSnippetChip(label, snippet, onInsertSnippet)
+            }
+
+            item(key = "group_syntax") {
+                Text(
+                    "PYTHON",
+                    color = TextMuted,
+                    fontSize = 10.sp,
+                    fontFamily = RobotoMonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                )
+            }
+            items(PYTHON_SNIPPETS, key = { it.first }) { (label, snippet) ->
+                EditorSnippetChip(label, snippet, onInsertSnippet)
             }
         }
 
@@ -612,12 +1007,44 @@ fun ScriptEditorSection(
                 modifier = Modifier
                     .fillMaxHeight()
                     .width(1.dp)
-                    .background(SlateCardBorder)
+                    .background(HairlineUmber)
             )
 
+            // The gutter renders from the same string the editor edits, so they always agree.
+            // A TextFieldValue carries the caret and selection through the repaint: with a plain
+            // String the field would rebuild on every keystroke and the cursor would jump to the end.
+            var fieldValue by remember { mutableStateOf(TextFieldValue(code)) }
+            LaunchedEffect(code) {
+                // The code changed from outside the editor (template load, AI output, undo).
+                if (fieldValue.text != code) {
+                    fieldValue = TextFieldValue(code, TextRange(code.length))
+                }
+            }
+
+            // Highlighting is a full scan of the script, so running it on every keystroke makes
+            // typing quadratic in the edit. The previous highlight stays on screen while the new
+            // one is computed, and the recompute is deferred until the typing pauses.
+            var highlightFor by remember { fieldValue.text }
+            var pendingHighlight by remember { fieldValue.text }
+            LaunchedEffect(fieldValue.text) {
+                pendingHighlight = fieldValue.text
+                delay(120)
+                if (pendingHighlight == fieldValue.text) highlightFor = fieldValue.text
+            }
+            val highlighted = remember(highlightFor, fieldValue.selection) {
+                TextFieldValue(
+                    annotatedString = highlightPython(highlightFor),
+                    selection = fieldValue.selection,
+                    composition = fieldValue.composition
+                )
+            }
+
             BasicTextField(
-                value = code,
-                onValueChange = onCodeChange,
+                value = highlighted,
+                onValueChange = { newValue ->
+                    fieldValue = newValue
+                    onCodeChange(newValue.text)
+                },
                 textStyle = TextStyle(
                     color = TextPrimary,
                     fontSize = 12.sp,
@@ -651,7 +1078,7 @@ fun RobloxPrepSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = SlateCard
+        containerColor = PanelCharcoal
     ) {
         Column(
             modifier = Modifier
@@ -683,8 +1110,8 @@ fun RobloxPrepSheet(
             Surface(
                 onClick = { viewModel.setRobloxPrepEnabled(!enabled) },
                 shape = RoundedCornerShape(8.dp),
-                color = if (enabled) BlenderOrange.copy(alpha = 0.2f) else SlateCardElevated,
-                border = androidx.compose.foundation.BorderStroke(1.dp, if (enabled) BlenderOrange else SlateCardBorder),
+                color = if (enabled) BlenderOrange.copy(alpha = 0.2f) else PanelRaised,
+                border = androidx.compose.foundation.BorderStroke(1.dp, if (enabled) BlenderOrange else HairlineUmber),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -713,7 +1140,7 @@ fun RobloxPrepSheet(
                         Surface(
                             onClick = { viewModel.setRobloxBakeColors(!bakeColors) },
                             shape = RoundedCornerShape(8.dp),
-                            color = if (bakeColors) SlateCardBorder else SlateCardElevated,
+                            color = if (bakeColors) HairlineUmber else PanelRaised,
                             modifier = Modifier.weight(1f)
                         ) {
                             Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -724,7 +1151,7 @@ fun RobloxPrepSheet(
                         Surface(
                             onClick = { viewModel.setRobloxPlaceOnGround(!placeOnGround) },
                             shape = RoundedCornerShape(8.dp),
-                            color = if (placeOnGround) SlateCardBorder else SlateCardElevated,
+                            color = if (placeOnGround) HairlineUmber else PanelRaised,
                             modifier = Modifier.weight(1f)
                         ) {
                             Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -764,8 +1191,8 @@ fun RobloxPrepSheet(
                             clipboard.setText(AnnotatedString(snippet))
                             android.widget.Toast.makeText(context, "Luau snippet copied to clipboard!", android.widget.Toast.LENGTH_SHORT).show()
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = SlateCardElevated),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, SlateCardBorder),
+                        colors = ButtonDefaults.buttonColors(containerColor = PanelRaised),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -778,6 +1205,63 @@ fun RobloxPrepSheet(
     }
 }
 
+/**
+ * A group heading in the template gallery. The second line says what the group is for, so a
+ * first-timer knows why the examples are worth tapping.
+ */
+@Composable
+private fun GalleryGroupHeader(title: String, subtitle: String) {
+    Column(modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)) {
+        Text(
+            title,
+            color = TextMuted,
+            fontSize = 10.sp,
+            fontFamily = RobotoMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.sp
+        )
+        Text(subtitle, color = TextMuted, fontSize = 11.sp)
+    }
+}
+
+/** One template card in the gallery. */
+@Composable
+private fun GalleryTemplateCard(template: BpyTemplate, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        color = PanelRaised,
+        border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    template.title,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(color = HairlineUmber, shape = RoundedCornerShape(4.dp)) {
+                    Text(
+                        template.category,
+                        color = SignalCyan,
+                        fontSize = 10.sp,
+                        fontFamily = RobotoMonoFontFamily,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(template.description, color = TextSecondary, fontSize = 12.sp, maxLines = 3)
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScriptLibrarySheet(
@@ -786,11 +1270,13 @@ fun ScriptLibrarySheet(
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     val savedScripts by viewModel.savedScripts.collectAsState()
+    // Subscribing here keeps the tab count honest: the example scripts load from assets.
+    val templates by viewModel.templates.collectAsState()
     var saveName by remember { mutableStateOf("") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = SlateCard
+        containerColor = PanelCharcoal
     ) {
         Column(
             modifier = Modifier
@@ -798,52 +1284,113 @@ fun ScriptLibrarySheet(
                 .padding(20.dp)
                 .navigationBarsPadding()
         ) {
+            // Photo → 3D has its own surface now, so it gets an entry rather than a tab.
+            OutlinedButton(
+                onClick = { viewModel.openPhotoSurface() },
+                modifier = Modifier.fillMaxWidth(),
+                border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber)
+            ) {
+                Icon(
+                    Icons.Outlined.Image,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = SignalCyan
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Turn a photo into a 3D model", color = TextSecondary)
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
             TabRow(
                 selectedTabIndex = selectedTab,
-                containerColor = SlateCard,
+                containerColor = PanelCharcoal,
                 contentColor = BlenderOrange
             ) {
-                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Templates (${BpyTemplates.list.size})") })
+                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Templates (${templates.size})") })
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Saved (${savedScripts.size})") })
             }
 
             Spacer(modifier = Modifier.height(14.dp))
 
+            // Roblox preparation lives here rather than in the top bar: it is a real export mode,
+            // but it is not something every run needs, and the top bar had grown to five actions.
+            OutlinedButton(
+                onClick = {
+                    viewModel.setShowRobloxPanel(true)
+                    onDismiss()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber)
+            ) {
+                Icon(
+                    Icons.Default.ViewInAr,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = TextSecondary
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Roblox export settings", color = TextSecondary)
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
             if (selectedTab == 0) {
+                val examples = viewModel.exampleTemplates
+                val primitives = viewModel.primitiveTemplates
+
                 LazyColumn(
-                    modifier = Modifier.heightIn(max = 420.dp),
+                    modifier = Modifier.heightIn(max = 460.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(BpyTemplates.list) { template ->
-                        Surface(
-                            onClick = {
+                    if (examples.isNotEmpty()) {
+                        item(key = "group_examples") {
+                            GalleryGroupHeader(
+                                "VERIFIED EXAMPLES",
+                                "The same scripts the AI learns from. Tap one to run it."
+                            )
+                        }
+                        items(examples, key = { it.id }) { template ->
+                            GalleryTemplateCard(template) {
                                 viewModel.loadTemplate(template)
                                 onDismiss()
-                            },
+                            }
+                        }
+                        item(key = "group_primitives") {
+                            GalleryGroupHeader("PRIMITIVES", "Small starting points for your own script.")
+                        }
+                    }
+                    items(primitives, key = { it.id }) { template ->
+                        GalleryTemplateCard(template) {
+                            viewModel.loadTemplate(template)
+                            onDismiss()
+                        }
+                    }
+                    item(key = "group_helpers_note") {
+                        Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = SlateCardElevated,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, SlateCardBorder),
+                            color = PanelRaised,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(template.title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                    Spacer(modifier = Modifier.weight(1f))
-                                    Surface(
-                                        color = SlateCardBorder,
-                                        shape = RoundedCornerShape(4.dp)
-                                    ) {
-                                        Text(
-                                            template.category,
-                                            color = NeonCyan,
-                                            fontSize = 10.sp,
-                                            fontFamily = RobotoMonoFontFamily,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(template.description, color = TextSecondary, fontSize = 12.sp, maxLines = 2)
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                modifier = Modifier.padding(12.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Lightbulb,
+                                    contentDescription = null,
+                                    tint = WarningAmber,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    "cube, sweep, loft, make_pbr and the rest are already loaded. " +
+                                        "Type them straight into the editor, or tap a chip in the toolbar.",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp
+                                )
                             }
                         }
                     }
@@ -855,7 +1402,7 @@ fun ScriptLibrarySheet(
                 ) {
                     OutlinedTextField(
                         value = saveName,
-                        onValueChange = { saveName = it },
+                        onValueChange = { if (it.length <= MAX_TITLE_LEN) saveName = it },
                         placeholder = { Text("Save current as...", fontSize = 12.sp) },
                         modifier = Modifier.weight(1f)
                     )
@@ -874,8 +1421,34 @@ fun ScriptLibrarySheet(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 if (savedScripts.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        Text("No saved scripts yet.", color = TextMuted)
+                    // A first-use empty state: say what will appear here, why it is worth having,
+                    // and give the way out.
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            Icons.Outlined.BookmarkBorder,
+                            contentDescription = null,
+                            tint = TextMuted,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            "No saved scripts yet",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            "Save any script you want to keep. It stays on this phone and can be reopened here.",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center
+                        )
                     }
                 } else {
                     LazyColumn(
@@ -889,7 +1462,7 @@ fun ScriptLibrarySheet(
                                     onDismiss()
                                 },
                                 shape = RoundedCornerShape(8.dp),
-                                color = SlateCardElevated,
+                                color = PanelRaised,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -897,7 +1470,15 @@ fun ScriptLibrarySheet(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(item.title, color = TextPrimary, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            item.title,
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            // A user-supplied title can be arbitrarily long; one
+                                            // line with an ellipsis keeps the row a fixed height.
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                         Text("${item.code.lines().size} lines", color = TextSecondary, fontSize = 11.sp)
                                     }
                                     IconButton(onClick = { viewModel.deleteScript(item) }) {
@@ -921,24 +1502,36 @@ fun AiAssistantSheet(
 ) {
     val isAiThinking by viewModel.isAiThinking.collectAsState()
     val thinkingLogs by viewModel.aiThinkingLogs.collectAsState()
-    val enableHighThinking by viewModel.enableHighThinking.collectAsState()
     val currentProvider by viewModel.currentAiProvider.collectAsState()
     var promptText by remember { mutableStateOf("") }
-    val providers = AiProvider.values().map { it to it.displayName }
 
-    var expanded by remember { mutableStateOf(false) }
     var showApiKeySheet by remember { mutableStateOf(false) }
+
+    // The first-run hints show until the user has generated once, then get out of the way.
+    var showFirstRunHints by remember { mutableStateOf(viewModel.hasGeneratedBefore()) }
+
+    // One status line tells the user who is answering and whether they are ready. Everything
+    // else about the provider lives behind "Change".
+    val providerReady = viewModel.isProviderReady(currentProvider)
+    val providerLabel = when {
+        currentProvider == AiProvider.OFFLINE -> "Offline generator · no key needed"
+        currentProvider == AiProvider.AUTO -> "Auto-detect"
+        else -> currentProvider.displayName
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = SlateCard,
+        containerColor = PanelCharcoal,
         dragHandle = { BottomSheetDefaults.DragHandle(color = TextSecondary) }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp)
                 .navigationBarsPadding()
+                // The keyboard must never sit on top of the prompt field.
+                .imePadding()
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = BlenderOrange)
@@ -950,107 +1543,106 @@ fun AiAssistantSheet(
                     fontWeight = FontWeight.Bold,
                     fontFamily = SpaceGroteskFontFamily
                 )
-                Spacer(modifier = Modifier.weight(1f))
-                Surface(
-                    color = if (enableHighThinking) BlenderOrange.copy(alpha = 0.2f) else SlateCardBorder,
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            "High Thinking",
-                            color = if (enableHighThinking) BlenderOrange else TextSecondary,
-                            fontSize = 10.sp,
-                            fontFamily = RobotoMonoFontFamily
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Switch(
-                            checked = enableHighThinking,
-                            onCheckedChange = { viewModel.setEnableHighThinking(it) },
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ExpandedBox(
-                    text = currentProvider.displayName,
-                    on_click = { expanded = true },
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedButton(
-                    onClick = { showApiKeySheet = true },
-                    modifier = Modifier.weight(1f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, BlenderOrange),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = BlenderOrange)
-                ) {
-                    Text("API Key", color = BlenderOrange)
-                }
-            }
-
-            val pickImage = androidx.activity.compose.rememberLauncherForActivityResult(
-                androidx.activity.result.contract.ActivityResultContracts.GetContent()
-            ) { picked: android.net.Uri? ->
-                if (picked != null) viewModel.generateFromImage(picked)
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = {
-                    if (viewModel.neuralReady()) pickImage.launch("image/*") else viewModel.openNeuralPanel()
-                },
-                modifier = Modifier.fillMaxWidth(),
-                border = androidx.compose.foundation.BorderStroke(1.dp, BlenderOrange),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = BlenderOrange)
-            ) {
-                Text("Image to 3D (on-device TripoSR, beta)", color = BlenderOrange)
-            }
-            androidx.compose.material3.TextButton(
-                onClick = { viewModel.openNeuralPanel() },
+            // ---- the one status line -------------------------------------
+            Surface(
+                onClick = { showApiKeySheet = true },
+                shape = RoundedCornerShape(8.dp),
+                color = PanelRaised,
+                border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Manage image models (download, device check)", color = TextSecondary)
-            }
-
-            DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false }
-            ) {
-                providers.forEach { (provider, label) ->
-                    val isAvailable = viewModel.isProviderReady(provider)
-                    DropdownMenuItem(
-                        onClick = {
-                            viewModel.setAiProvider(provider)
-                            expanded = false
-                        },
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(label, modifier = Modifier.weight(1f))
-                                if (provider != AiProvider.AUTO && !isAvailable) {
-                                    Text("(needs key)", color = TextMuted, fontSize = 12.sp)
-                                } else if (provider == AiProvider.AUTO) {
-                                    Text("→", color = NeonCyan)
-                                }
-                            }
-                        }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    // Status dot, never colour alone: the label says ready or not too.
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (providerReady) SuccessGreen else WarningAmber)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        providerLabel,
+                        color = TextPrimary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        if (providerReady) "Ready" else "Needs setup",
+                        color = if (providerReady) SuccessGreen else WarningAmber,
+                        fontSize = 11.sp,
+                        fontFamily = RobotoMonoFontFamily
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(
+                        Icons.Outlined.ChevronRight,
+                        contentDescription = "Change AI provider",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // ---- the prompt comes first -----------------------------------
+            TextFieldWithLabel(
+                value = promptText,
+                onValueChange = { promptText = it },
+                label = "DESCRIBE THE MODEL"
+            )
+
+            // The first time someone opens the assistant, they need to know three things that
+            // are otherwise invisible: the helper library is preloaded, a free offline generator
+            // exists that needs no key and no internet, and Blender itself runs on the phone.
+            if (showFirstRunHints) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = PanelRaised,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            "GETTING STARTED",
+                            color = TextMuted,
+                            fontSize = 10.sp,
+                            fontFamily = RobotoMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        HintLine(
+                            "No API key needed — the Offline generator is in AI settings.",
+                            "Offline templates"
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        HintLine(
+                            "cube, sweep, loft, make_pbr and the rest are already loaded. Type them, or tap a chip.",
+                            "Helpers preloaded"
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        HintLine(
+                            "Your script runs in real Blender on this phone, not on a server.",
+                            "Real Blender, on device"
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
 
             // Suggestions
-            Text("Sample Prompts:", color = TextSecondary, fontSize = 12.sp)
+            Text("Try one:", color = TextSecondary, fontSize = 12.sp)
             Spacer(modifier = Modifier.height(6.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val suggestions = listOf(
@@ -1065,19 +1657,13 @@ fun AiAssistantSheet(
                     SuggestionChip(
                         onClick = { promptText = s },
                         label = { Text(s, fontSize = 11.sp, color = TextPrimary) },
-                        colors = SuggestionChipDefaults.suggestionChipColors(containerColor = SlateCardElevated),
-                        border = SuggestionChipDefaults.suggestionChipBorder(true, borderColor = SlateCardBorder)
+                        colors = SuggestionChipDefaults.suggestionChipColors(containerColor = PanelRaised),
+                        border = SuggestionChipDefaults.suggestionChipBorder(true, borderColor = HairlineUmber)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            TextFieldWithLabel(
-                value = promptText,
-                onValueChange = { promptText = it },
-                label = "3D Model Description"
-            )
+            Spacer(modifier = Modifier.height(16.dp))
 
             if (isAiThinking) {
                 Column(
@@ -1088,7 +1674,7 @@ fun AiAssistantSheet(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(
-                            color = NeonCyan,
+                            color = SignalCyan,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(16.dp)
                         )
@@ -1096,7 +1682,7 @@ fun AiAssistantSheet(
                         Text(
                             thinkingLogs.firstOrNull()?.takeIf { it.startsWith("🤖") }?.substringAfter("🤖 Provider: ")?.substringBefore("|")?.trim()
                                 ?: "Generating...",
-                            color = NeonCyan,
+                            color = SignalCyan,
                             fontSize = 11.sp,
                             fontFamily = RobotoMonoFontFamily
                         )
@@ -1128,7 +1714,7 @@ fun AiAssistantSheet(
             ) {
                 Text(
                     if (isAiThinking) "Formulating 3D Geometry..." else "Generate & Run BPY Script",
-                    color = Color.White,
+                    color = InkOnPigment,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -1148,6 +1734,7 @@ fun AiAssistantSheet(
 @Composable
 fun LogsBottomSheet(
     result: com.example.data.model.ExecutionResult?,
+    notice: String? = null,
     canFallbackToPreview: Boolean = false,
     onRunPreview: () -> Unit = {},
     onDismiss: () -> Unit
@@ -1159,7 +1746,7 @@ fun LogsBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = SlateCard
+        containerColor = PanelCharcoal
     ) {
         Column(
             modifier = Modifier
@@ -1168,7 +1755,7 @@ fun LogsBottomSheet(
                 .navigationBarsPadding()
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Terminal, contentDescription = null, tint = NeonCyan)
+                Icon(Icons.Default.Terminal, contentDescription = null, tint = SignalCyan)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     "Execution Diagnostics & Logs",
@@ -1184,26 +1771,56 @@ fun LogsBottomSheet(
                             clipboard.setText(androidx.compose.ui.text.AnnotatedString(fullLogs))
                             android.widget.Toast.makeText(context, "Full logs copied!", android.widget.Toast.LENGTH_SHORT).show()
                         },
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy all logs", tint = NeonCyan, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy all logs", tint = SignalCyan, modifier = Modifier.size(18.dp))
                     }
                     OutlinedIconButton(
                         onClick = {
                             clipboard.setText(androidx.compose.ui.text.AnnotatedString(errorLogs))
                             android.widget.Toast.makeText(context, "Error logs copied!", android.widget.Toast.LENGTH_SHORT).show()
                         },
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(Icons.Default.BugReport, contentDescription = "Copy errors only", tint = ErrorRed, modifier = Modifier.size(18.dp))
                     }
                 }
             }
             Spacer(modifier = Modifier.height(12.dp))
+            // Plain-language outcome, above the technical detail. When the last run did not
+            // replace the viewport, this is the line that explains why the model looks unchanged.
+            if (!notice.isNullOrBlank()) {
+                Surface(
+                    color = WarningAmber.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(8.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, WarningAmber),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        modifier = Modifier.padding(12.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.WarningAmber,
+                            contentDescription = null,
+                            tint = WarningAmber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            notice,
+                            color = TextPrimary,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
             Surface(
                 color = EditorBackground,
                 shape = RoundedCornerShape(8.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, SlateCardBorder),
+                border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(240.dp)
@@ -1218,7 +1835,7 @@ fun LogsBottomSheet(
                             log,
                             color = when {
                                 isErr || isStderr -> ErrorRed
-                                isStdout -> NeonCyan
+                                isStdout -> SignalCyan
                                 else -> TextSecondary
                             },
                             fontSize = 11.sp,
@@ -1240,7 +1857,7 @@ fun LogsBottomSheet(
                 ) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Run in Preview Mode (Approximate)", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Run in Preview Mode (Approximate)", color = InkOnPigment, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1255,7 +1872,7 @@ fun ExportDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SlateCard,
+        containerColor = PanelCharcoal,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.FileDownload, contentDescription = null, tint = BlenderOrange)
@@ -1270,57 +1887,67 @@ fun ExportDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "Choose export format to share or import into Roblox Studio, Blender Desktop, or 3D engines:",
-                    color = TextSecondary,
-                    fontSize = 13.sp
-                )
+                if (result == null) {
+                    // Nothing has been generated yet, so there is nothing to export. Say so
+                    // instead of offering buttons that do nothing.
+                    Text(
+                        "There is no model to export yet. Run a script first, or generate one with the AI assistant.",
+                        color = TextSecondary,
+                        fontSize = 13.sp
+                    )
+                } else {
+                    Text(
+                        "Choose export format to share or import into Roblox Studio, Blender Desktop, or 3D engines:",
+                        color = TextSecondary,
+                        fontSize = 13.sp
+                    )
 
-                Button(
-                    onClick = { onShare("GLB"); onDismiss() },
-                    colors = ButtonDefaults.buttonColors(containerColor = SlateCardElevated),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, SlateCardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Button(
+                        onClick = { onShare("GLB"); onDismiss() },
+                        colors = ButtonDefaults.buttonColors(containerColor = PanelRaised),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("GLB / glTF 2.0 Binary", color = TextPrimary, fontWeight = FontWeight.Bold)
-                        Text(".glb", color = NeonCyan, fontFamily = RobotoMonoFontFamily)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("GLB / glTF 2.0 Binary", color = TextPrimary, fontWeight = FontWeight.Bold)
+                            Text(".glb", color = SignalCyan, fontFamily = RobotoMonoFontFamily)
+                        }
                     }
-                }
 
-                Button(
-                    onClick = { onShare("OBJ"); onDismiss() },
-                    colors = ButtonDefaults.buttonColors(containerColor = SlateCardElevated),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, SlateCardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Button(
+                        onClick = { onShare("OBJ"); onDismiss() },
+                        colors = ButtonDefaults.buttonColors(containerColor = PanelRaised),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Wavefront 3D OBJ", color = TextPrimary, fontWeight = FontWeight.Bold)
-                        Text(".obj", color = NeonCyan, fontFamily = RobotoMonoFontFamily)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Wavefront 3D OBJ", color = TextPrimary, fontWeight = FontWeight.Bold)
+                            Text(".obj", color = SignalCyan, fontFamily = RobotoMonoFontFamily)
+                        }
                     }
-                }
 
-                Button(
-                    onClick = { onShare("PY"); onDismiss() },
-                    colors = ButtonDefaults.buttonColors(containerColor = SlateCardElevated),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, SlateCardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Button(
+                        onClick = { onShare("PY"); onDismiss() },
+                        colors = ButtonDefaults.buttonColors(containerColor = PanelRaised),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Blender Python Script", color = TextPrimary, fontWeight = FontWeight.Bold)
-                        Text(".py", color = BlenderOrange, fontFamily = RobotoMonoFontFamily)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Blender Python Script", color = TextPrimary, fontWeight = FontWeight.Bold)
+                            Text(".py", color = BlenderOrange, fontFamily = RobotoMonoFontFamily)
+                        }
                     }
                 }
             }
@@ -1331,23 +1958,6 @@ fun ExportDialog(
             }
         }
     )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ExpandedBox(
-    text: String,
-    on_click: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .border(1.dp, BlenderOrange, RoundedCornerShape(8.dp))
-            .clickable { on_click() }
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-    ) {
-        Text(text, color = BlenderOrange, fontFamily = RobotoMonoFontFamily, fontSize = 12.sp)
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1370,7 +1980,7 @@ fun TextFieldWithLabel(
             textStyle = TextStyle(fontSize = 14.sp, fontFamily = RobotoMonoFontFamily),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = BlenderOrange,
-                unfocusedBorderColor = SlateCardBorder,
+                unfocusedBorderColor = HairlineUmber,
                 focusedTextColor = TextPrimary,
                 unfocusedTextColor = TextPrimary
             ),
@@ -1404,17 +2014,21 @@ fun ApiKeyConfigurationSheet(
         AiProvider.FREE_LLM_API,
         AiProvider.CUSTOM_OPENAI
     )
-    var target by remember { mutableStateOf(if (startProvider in configurable) startProvider else AiProvider.OPENAI) }
+    // Every provider is selectable here, including the ones that need no key at all. The key and
+    // model fields only appear for the ones that actually take them.
+    val allProviders = AiProvider.values().toList()
+    var target by remember { mutableStateOf(startProvider) }
     var keyInput by remember(target) { mutableStateOf(viewModel.getApiKeyForProvider(target)) }
     var modelInput by remember(target) { mutableStateOf(viewModel.getModelForProvider(target)) }
     var urlInput by remember(target) { mutableStateOf(viewModel.getBaseUrlForProvider(target)) }
     val showUrl = target == AiProvider.OPENAI ||
         target == AiProvider.FREE_LLM_API ||
         target == AiProvider.CUSTOM_OPENAI
+    val takesKey = target in configurable
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = SlateCard,
+        containerColor = PanelCharcoal,
         dragHandle = { BottomSheetDefaults.DragHandle(color = TextSecondary) }
     ) {
         Column(
@@ -1423,6 +2037,8 @@ fun ApiKeyConfigurationSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp)
                 .navigationBarsPadding()
+                // Key, model and address fields must stay above the keyboard.
+                .imePadding()
         ) {
             Text(
                 "AI Provider Settings",
@@ -1444,7 +2060,7 @@ fun ApiKeyConfigurationSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.horizontalScroll(rememberScrollState())
             ) {
-                configurable.forEach { option ->
+                allProviders.forEach { option ->
                     FilterChip(
                         selected = option == target,
                         onClick = { target = option },
@@ -1455,24 +2071,74 @@ fun ApiKeyConfigurationSheet(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            TextFieldWithLabel(
-                value = keyInput,
-                onValueChange = { keyInput = it },
-                label = "API KEY"
-            )
-            TextFieldWithLabel(
-                value = modelInput,
-                onValueChange = { modelInput = it },
-                label = "MODEL"
-            )
-            if (showUrl) {
+            if (takesKey) {
                 TextFieldWithLabel(
-                    value = urlInput,
-                    onValueChange = { urlInput = it },
-                    label = "ADDRESS (BASE URL)"
+                    value = keyInput,
+                    onValueChange = { keyInput = it },
+                    label = "API KEY"
+                )
+                TextFieldWithLabel(
+                    value = modelInput,
+                    onValueChange = { modelInput = it },
+                    label = "MODEL"
+                )
+                if (showUrl) {
+                    TextFieldWithLabel(
+                        value = urlInput,
+                        onValueChange = { urlInput = it },
+                        label = "ADDRESS (BASE URL)"
+                    )
+                }
+            } else {
+                // No key needed — say so plainly instead of showing fields that do nothing.
+                Text(
+                    when (target) {
+                        AiProvider.OFFLINE ->
+                            "The offline generator needs no key and no internet. It writes a procedural script from your words using built-in templates."
+                        AiProvider.GEMINI_FIREBASE ->
+                            "Gemini through Firebase uses the app's own project. Nothing to enter — just pick it and generate."
+                        AiProvider.AUTO ->
+                            "Auto-detect uses the first provider you have configured, and falls back to Gemini through Firebase."
+                        else -> "This provider does not need an API key."
+                    },
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
                 )
             }
             Text(providerHint(target), color = TextMuted, fontSize = 11.sp)
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // High thinking is a quality preference, not a primary decision: it lives here
+            // rather than in the assistant sheet, where it was one more thing to read past.
+            val highThinking by viewModel.enableHighThinking.collectAsState()
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = PanelRaised,
+                border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("High thinking", color = TextPrimary, fontSize = 13.sp)
+                        Text(
+                            "Slower, but plans the model more carefully.",
+                            color = TextMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Switch(
+                        checked = highThinking,
+                        onCheckedChange = { viewModel.setEnableHighThinking(it) },
+                        // 48dp is the Material minimum touch target.
+                        modifier = Modifier.size(48.dp)
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(20.dp))
 
@@ -1498,7 +2164,7 @@ fun ApiKeyConfigurationSheet(
                     colors = ButtonDefaults.buttonColors(containerColor = BlenderOrange),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Save & use", color = Color.White)
+                    Text("Save & use", color = InkOnPigment)
                 }
             }
 

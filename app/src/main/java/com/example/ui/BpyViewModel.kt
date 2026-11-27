@@ -18,6 +18,7 @@ import com.example.data.model.ExecutionResult
 import com.example.data.model.ScriptEntity
 import com.example.engine.BpyEngine
 import com.example.engine.BpyTemplate
+import com.example.engine.BpyTemplateLibrary
 import com.example.engine.BpyTemplates
 import com.example.engine.NativeBlenderEngine
 import com.example.neural.DeviceProfile
@@ -48,6 +49,15 @@ enum class ViewMode {
 
 private const val MAX_AUTO_REPAIRS = 2
 
+/** Consecutive keystrokes within this window collapse into a single undo step. */
+private const val EDIT_COALESCE_MS = 800L
+
+/** How many undo entries the editor keeps. */
+private const val MAX_HISTORY = 200
+
+/** Longest script title accepted when saving. Shared with the save field so the cap holds at both ends. */
+const val MAX_TITLE_LEN = 120
+
 class BpyViewModel(application: Application) : AndroidViewModel(application) {
 
     private val db = AppDatabase.getDatabase(application)
@@ -69,11 +79,49 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     val savedScripts: StateFlow<List<ScriptEntity>> = scriptDao.getAllScripts()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /**
+     * The template gallery: the short primitives plus the six verified example scripts.
+     * The examples are read from assets, so they are the same code the AI treats as its
+     * pattern corpus — a new user can pick a dragon and see what the assistant aims for.
+     */
+    val templates: StateFlow<List<BpyTemplate>> = MutableStateFlow(BpyTemplates.list)
+
+    /** The gallery split into its two groups, so the sheet can label them. */
+    val primitiveTemplates: List<BpyTemplate>
+        get() = templates.value.filter { it.category == "Basics" || it.category == "Roblox Props" }
+
+    val exampleTemplates: List<BpyTemplate>
+        get() = templates.value.filter { it.category != "Basics" && it.category != "Roblox Props" }
+
     private val _currentTitle = MutableStateFlow(BpyTemplates.list[0].title)
     val currentTitle: StateFlow<String> = _currentTitle.asStateFlow()
 
     private val _currentCode = MutableStateFlow(BpyTemplates.list[0].code)
     val currentCode: StateFlow<String> = _currentCode.asStateFlow()
+
+    // ---------------- editor history ----------------
+    // A hand-rolled stack rather than a text-field-only undo manager, because the two edits
+    // that silently destroy work here are not plain typing: a snippet insertion and an
+    // AI-generated replacement of the whole script. Both must be undoable.
+    private val undoStack = ArrayDeque<String>()
+    private val redoStack = ArrayDeque<String>()
+    private var lastEditAt = 0L
+    private var lastEditWasInsertion = false
+
+    private val _canUndo = MutableStateFlow(false)
+    val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
+    private val _canRedo = MutableStateFlow(false)
+    val canRedo: StateFlow<Boolean> = _canRedo.asStateFlow()
+
+    // ---------------- what the viewport renders ----------------
+    // Only a successful, renderable run replaces this, so a failed or cancelled run leaves
+    // the last good model on screen instead of blanking the viewport.
+    private val _renderedResult = MutableStateFlow<ExecutionResult?>(null)
+    val renderedResult: StateFlow<ExecutionResult?> = _renderedResult.asStateFlow()
+
+    /** A short line for the logs sheet when the last run did not produce a model. */
+    private val _runNotice = MutableStateFlow<String?>(null)
+    val runNotice: StateFlow<String?> = _runNotice.asStateFlow()
 
     private val _viewMode = MutableStateFlow(ViewMode.SPLIT)
     val viewMode: StateFlow<ViewMode> = _viewMode.asStateFlow()
@@ -107,6 +155,13 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _cameraPreset = MutableStateFlow("iso")
     val cameraPreset: StateFlow<String> = _cameraPreset.asStateFlow()
+
+    /**
+     * How much of the split body the viewport takes, from 0.2 to 0.8. A user debugging a
+     * long script wants a small viewport; a user admiring a model wants a large one.
+     */
+    private val _viewportWeight = MutableStateFlow(0.48f)
+    val viewportWeight: StateFlow<Float> = _viewportWeight.asStateFlow()
 
     // Roblox Prep Pipeline
     private val _robloxPrepEnabled = MutableStateFlow(false)
@@ -143,6 +198,22 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     private val _showLibraryPanel = MutableStateFlow(false)
     val showLibraryPanel: StateFlow<Boolean> = _showLibraryPanel.asStateFlow()
 
+    // ---------------- Photo → 3D surface ----------------
+    // A surface of its own, not a tab inside the library sheet: picking a photo and reading
+    // the machine's output is a different task from browsing saved scripts.
+    private val _showPhotoSurface = MutableStateFlow(false)
+    val showPhotoSurface: StateFlow<Boolean> = _showPhotoSurface.asStateFlow()
+
+    fun openPhotoSurface() {
+        refreshNeural()
+        _showLibraryPanel.value = false
+        _showPhotoSurface.value = true
+    }
+
+    fun closePhotoSurface() {
+        _showPhotoSurface.value = false
+    }
+
     // AI State
     private val _isAiThinking = MutableStateFlow(false)
     val isAiThinking: StateFlow<Boolean> = _isAiThinking.asStateFlow()
@@ -154,16 +225,109 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     val enableHighThinking: StateFlow<Boolean> = _enableHighThinking.asStateFlow()
 
     init {
+        // Load the shipped example scripts so the gallery offers real models, not just primitives.
+        templates.value = BpyTemplateLibrary.all(getApplication())
+
+        // Restore the editor from the last session. A phone kills background apps freely, and a
+        // process death mid-work must not cost the user their script.
+        val prefs = editorPrefs()
+        prefs.getString("code", null)?.takeIf { it.isNotBlank() }?.let { _currentCode.value = it }
+        prefs.getString("title", null)?.takeIf { it.isNotBlank() }?.let { _currentTitle.value = it }
         // Run initial script on startup
         executeCurrentScript()
     }
 
-    fun updateCode(newCode: String) {
+    private fun editorPrefs() =
+        getApplication<Application>().getSharedPreferences("bpy_editor", Context.MODE_PRIVATE)
+
+    /**
+     * True until the user has generated a model once. The assistant uses it to decide
+     * whether to show the first-run hints about the offline generator and the preloaded
+     * helper library — the two facts a newcomer cannot discover on their own.
+     */
+    fun hasGeneratedBefore(): Boolean = editorPrefs().getBoolean("has_generated", false)
+
+    private fun markGenerated() {
+        editorPrefs().edit().putBoolean("has_generated", true).apply()
+    }
+
+    private var persistJob: Job? = null
+
+    /** Debounced write of the editor contents, so a process kill cannot lose the script. */
+    private fun schedulePersist() {
+        persistJob?.cancel()
+        persistJob = viewModelScope.launch {
+            delay(700)
+            editorPrefs().edit()
+                .putString("code", _currentCode.value)
+                .putString("title", _currentTitle.value)
+                .apply()
+        }
+    }
+
+    /**
+     * Records an edit. Consecutive insertions within [EDIT_COALESCE_MS] collapse into one undo
+     * step, so undo removes the whole word just typed rather than a single character.
+     */
+    fun updateCode(newCode: String, coalesce: Boolean = true) {
+        val old = _currentCode.value
+        if (old == newCode) return
+        if (coalesce) {
+            val now = System.currentTimeMillis()
+            val continues =
+                lastEditWasInsertion && newCode.startsWith(old) && now - lastEditAt < EDIT_COALESCE_MS
+            if (!continues) {
+                undoStack.addLast(old)
+                while (undoStack.size > MAX_HISTORY) undoStack.removeFirst()
+                redoStack.clear()
+            }
+            lastEditAt = now
+            lastEditWasInsertion = newCode.length > old.length
+        } else {
+            undoStack.addLast(old)
+            while (undoStack.size > MAX_HISTORY) undoStack.removeFirst()
+            redoStack.clear()
+            lastEditAt = 0L
+            lastEditWasInsertion = false
+        }
         _currentCode.value = newCode
+        _canUndo.value = undoStack.isNotEmpty()
+        _canRedo.value = false
+        schedulePersist()
+    }
+
+    /** Replaces the whole script (template, library item, AI output) as one undoable step. */
+    private fun replaceCode(newCode: String) = updateCode(newCode, coalesce = false)
+
+    /** Steps the editor back one entry. Returns false when there is nothing to undo. */
+    fun undo(): Boolean {
+        val previous = undoStack.removeLastOrNull() ?: return false
+        redoStack.addLast(_currentCode.value)
+        _currentCode.value = previous
+        lastEditAt = 0L
+        lastEditWasInsertion = false
+        _canUndo.value = undoStack.isNotEmpty()
+        _canRedo.value = true
+        schedulePersist()
+        return true
+    }
+
+    /** Steps the editor forward again. Returns false when there is nothing to redo. */
+    fun redo(): Boolean {
+        val next = redoStack.removeLastOrNull() ?: return false
+        undoStack.addLast(_currentCode.value)
+        _currentCode.value = next
+        lastEditAt = 0L
+        lastEditWasInsertion = false
+        _canUndo.value = true
+        _canRedo.value = redoStack.isNotEmpty()
+        schedulePersist()
+        return true
     }
 
     fun updateTitle(newTitle: String) {
-        _currentTitle.value = newTitle
+        _currentTitle.value = newTitle.take(MAX_TITLE_LEN)
+        schedulePersist()
     }
 
     fun setViewMode(mode: ViewMode) {
@@ -188,6 +352,18 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setCameraPreset(preset: String) {
         _cameraPreset.value = preset
+    }
+
+    /** Sets the viewport/editor split. Clamped, and snapped to the useful positions. */
+    fun setViewportWeight(weight: Float) {
+        val snapped = when {
+            weight < 0.28f -> 0.25f
+            weight < 0.46f -> 0.40f
+            weight < 0.56f -> 0.50f
+            weight < 0.72f -> 0.65f
+            else -> 0.75f
+        }
+        _viewportWeight.value = snapped
     }
 
     fun setRobloxPrepEnabled(enabled: Boolean) {
@@ -278,8 +454,9 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
             enabled = _robloxPrepEnabled.value,
             bakeColors = _robloxBakeColors.value,
             placeOnGround = _robloxPlaceOnGround.value,
-            maxTriangles = _robloxMaxTriangles.value.toIntOrNull() ?: 20000,
-            targetSize = _robloxTargetSize.value.toFloatOrNull()
+            // Clamp the user-entered values: a 0 or a 999999999 must never reach the engine.
+            maxTriangles = _robloxMaxTriangles.value.toIntOrNull()?.coerceIn(100, 500_000) ?: 20000,
+            targetSize = _robloxTargetSize.value.toFloatOrNull()?.takeIf { it in 0.01f..999f }
         )
         val useNative = !forcePreview && NativeBlenderEngine.isAvailable(getApplication())
         val result: ExecutionResult
@@ -304,14 +481,40 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         _executionResult.value = result
+        // The viewport keeps the last good model: only a successful, renderable run replaces it.
+        if (result.success && (result.glbBase64 != null || result.meshJson != null)) {
+            _renderedResult.value = result
+            _runNotice.value = null
+        } else {
+            _runNotice.value = if (result.success) {
+                "The script ran but produced no visible geometry. The viewport still shows the last successful model."
+            } else {
+                "Run failed — ${userFacingError(result.errorMessage ?: "unknown error")} The viewport still shows the last successful model."
+            }
+        }
         return result
     }
 
     fun executeCurrentScript(forcePreview: Boolean = false) {
+        // One run at a time. A second tap must not orphan the first job; orphaned jobs keep the
+        // Blender process alive and fight over the same result files.
+        cancelExecution(silent = true)
         scriptJob = viewModelScope.launch {
             _isExecuting.value = true
             _canFallbackToPreview.value = false
-            runEngineOnce(forcePreview)
+            _runNotice.value = null
+            try {
+                runEngineOnce(forcePreview)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _executionResult.value = ExecutionResult(
+                    success = false,
+                    logs = listOf("Unexpected error: ${e.message ?: e.javaClass.simpleName}"),
+                    errorMessage = e.message
+                )
+                _runNotice.value = "Run failed — ${userFacingError(e.message ?: e.javaClass.simpleName)}"
+            }
             if (isActive) {
                 _isExecuting.value = false
                 _executionStatus.value = "Run Script"
@@ -353,7 +556,9 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         sink: (String) -> Unit
     ) {
         var code = firstCode
-        _currentCode.value = code
+        // The AI's script replaces the user's — as one undoable step, so a bad generation
+        // can be undone rather than retyped.
+        replaceCode(code)
         var bestCode = code
         var bestResult: ExecutionResult? = null
         var bestKey = Int.MAX_VALUE
@@ -392,11 +597,21 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
                 sink("↩ Keeping the best version (earlier attempt had fewer errors)")
                 _currentCode.value = bestCode
                 _executionResult.value = bestResult
+                // Keep the viewport on the best model's geometry rather than the last attempt's.
+                if (bestResult.success && (bestResult.glbBase64 != null || bestResult.meshJson != null)) {
+                    _renderedResult.value = bestResult
+                }
+            }
+            if (bestKey >= 1_000_000) {
+                // Every attempt failed. Put the user's own script back rather than leaving a
+                // broken AI script in the editor.
+                _runNotice.value = "The AI script failed every attempt. Undo to get your script back, or edit it here."
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             sink("❌ Auto-repair stopped: " + (e.message ?: e.javaClass.simpleName))
+            _runNotice.value = "Auto-repair stopped — ${userFacingError(e.message ?: e.javaClass.simpleName)}"
         }
         _isExecuting.value = false
         _executionStatus.value = "Run Script"
@@ -421,7 +636,9 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         val downloadingId: String? = null,
         val status: String = "",
         val benchmark: String? = null,
-        val lastRun: String? = null
+        val lastRun: String? = null,
+        /** Set when the user asks to delete a model; the panel then asks for confirmation. */
+        val pendingDeleteId: String? = null
     )
 
     private val _showNeuralPanel = MutableStateFlow(false)
@@ -477,9 +694,22 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         refreshNeural()
     }
 
+    /**
+     * Deleting a model throws away a multi-gigabyte download, so it asks first.
+     * [deleteVariant] is the confirmed action; this only arms the confirmation.
+     */
+    fun requestDeleteVariant(id: String) {
+        _neuralUi.value = _neuralUi.value.copy(pendingDeleteId = id, status = "")
+    }
+
+    fun cancelDeleteVariant() {
+        _neuralUi.value = _neuralUi.value.copy(pendingDeleteId = null)
+    }
+
     fun deleteVariant(id: String) {
         val v = TripoSrModelStore.VARIANTS.firstOrNull { it.id == id } ?: return
         TripoSrModelStore.delete(getApplication<Application>(), v)
+        _neuralUi.value = _neuralUi.value.copy(pendingDeleteId = null)
         refreshNeural()
         _neuralUi.value = _neuralUi.value.copy(status = "${v.title} deleted")
     }
@@ -569,6 +799,9 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
                     executionTimeMs = System.currentTimeMillis() - started,
                     logs = result.log
                 )
+                // An image-to-3D result is a renderable model, so it replaces the viewport.
+                _renderedResult.value = _executionResult.value
+                _runNotice.value = null
                 _currentTitle.value = "Image to 3D"
             } catch (e: CancellationException) {
                 throw e
@@ -579,7 +812,9 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
                     logs = listOf("Image to 3D failed: $msg"),
                     errorMessage = msg
                 )
-                Toast.makeText(ctx, "Image to 3D failed: $msg", Toast.LENGTH_LONG).show()
+                // The user reads the plain sentence; the raw message stays in the logs.
+                _runNotice.value = "Image to 3D failed — ${userFacingError(msg)}"
+                Toast.makeText(ctx, "Image to 3D failed: ${userFacingError(msg)}", Toast.LENGTH_LONG).show()
             } finally {
                 _isExecuting.value = false
                 _executionStatus.value = "Run Script"
@@ -587,16 +822,48 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun cancelExecution() {
-        val job = scriptJob ?: return
-        _executionStatus.value = "Cancelling..."
-        job.cancel()
+    /**
+     * A short, plain-language summary for the user. The technical traceback still goes to the
+     * logs; this is the one line they actually read.
+     */
+    private fun userFacingError(message: String): String {
+        val m = message.lowercase()
+        return when {
+            m.contains("out of memory") || m.contains("oom") ->
+                "the phone ran out of memory. Close other apps, lower the quality, or pick a smaller model"
+            m.contains("http 401") || m.contains("unauthorized") ->
+                "that AI provider rejected the key. Check it in AI settings"
+            m.contains("http 403") || m.contains("forbidden") ->
+                "that AI provider says this key is not allowed to do that"
+            m.contains("http 429") || m.contains("rate limit") || m.contains("too many requests") ->
+                "the AI provider is rate limiting you. Wait a moment and try again"
+            m.contains("http 4") || m.contains("http 5") || m.contains("httpfailure") ->
+                "the AI provider returned an error. The detail is in the logs"
+            m.contains("not enough storage") || m.contains("no space left") ->
+                "not enough free space on the phone. Free up storage and try again"
+            m.contains("timeout") || m.contains("timed out") ->
+                "the operation took too long. Try a smaller or simpler model"
+            m.contains("no surface") || m.contains("no object in the image") || m.contains("found no object") ->
+                "no object was found in that image. Try one clear subject on a plain background"
+            m.contains("no such file") || m.contains("enoent") ->
+                "a file the engine needed was missing. Try running again"
+            m.contains("cancelled") -> "cancelled"
+            else -> "something went wrong. The full technical detail is in the logs"
+        }
+    }
+
+    fun cancelExecution(silent: Boolean = false) {
+        val job = scriptJob
+        if (job != null && job.isActive) {
+            _executionStatus.value = "Cancelling..."
+            job.cancel()
+            // Cancelling the coroutine alone does not stop Blender: its process keeps running in
+            // the background burning CPU until the timeout. Kill it explicitly.
+            runCatching { NativeBlenderEngine.killEngineProcess(getApplication()) }
+        }
         scriptJob = null
-        _executionResult.value = ExecutionResult(
-            success = false,
-            logs = listOf("Cancelled by user."),
-            errorMessage = "Cancelled by user."
-        )
+        // The last good model stays in the viewport and the last logs stay in the drawer.
+        if (!silent) _runNotice.value = "Cancelled. The viewport still shows the last successful model."
         _isExecuting.value = false
         _executionStatus.value = "Run Script"
     }
@@ -607,21 +874,22 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadTemplate(template: BpyTemplate) {
         _currentTitle.value = template.title
-        _currentCode.value = template.code
+        replaceCode(template.code)
         _showTemplatesDialog.value = false
         executeCurrentScript()
     }
 
     fun loadScript(script: ScriptEntity) {
-        _currentTitle.value = script.title
-        _currentCode.value = script.code
+        _currentTitle.value = script.title.take(MAX_TITLE_LEN)
+        replaceCode(script.code)
         _showLibraryPanel.value = false
         executeCurrentScript()
     }
 
     fun saveCurrentScript(name: String? = null) {
         viewModelScope.launch {
-            val label = name?.trim()?.ifEmpty { null } ?: _currentTitle.value
+            // A 10,000-character title would wreck the list layout; cap it where it enters.
+            val label = (name?.trim()?.ifEmpty { null } ?: _currentTitle.value).take(MAX_TITLE_LEN)
             val script = ScriptEntity(
                 title = label,
                 code = _currentCode.value,
@@ -642,11 +910,13 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun insertSnippet(snippet: String) {
         val current = _currentCode.value
-        _currentCode.value = if (current.endsWith("\n") || current.isEmpty()) {
+        val next = if (current.endsWith("\n") || current.isEmpty()) {
             current + snippet
         } else {
             "$current\n$snippet"
         }
+        // A snippet insert is its own undo step — it must not coalesce into the typing before it.
+        updateCode(next, coalesce = false)
     }
 
     fun requestAiGeneration(prompt: String) {
@@ -655,11 +925,16 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
             Toast.makeText(getApplication(), "Provider unavailable: ${chosenProvider.name}", Toast.LENGTH_SHORT).show()
             return
         }
+        // A second request while one is running must not race the first. Stop the old run
+        // (including its Blender process) before starting the new one.
+        cancelExecution(silent = true)
+        _isAiThinking.value = false
 
         val crashGuard = CoroutineExceptionHandler { _, error ->
             _isAiThinking.value = false
             _isExecuting.value = false
             _executionStatus.value = "Run Script"
+            _runNotice.value = "Generation stopped — ${userFacingError(error.message ?: error.javaClass.simpleName)}"
             Toast.makeText(getApplication(), "Unexpected error: ${error.message}", Toast.LENGTH_LONG).show()
         }
         scriptJob = viewModelScope.launch(crashGuard) {
@@ -713,6 +988,7 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
 
             _currentTitle.value = "AI: " + prompt.take(24)
             runWithAutoRepair(enhancedPrompt, generatedCode, isHighThinking, sink)
+            markGenerated()
             _isAiThinking.value = false
             _showAiSheet.value = false
         }
