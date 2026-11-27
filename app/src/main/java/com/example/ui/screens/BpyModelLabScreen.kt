@@ -451,10 +451,10 @@ fun BpyModelLabScreen(
                     // The split is measured against the body height, not the divider's own
                     // height, and it follows the finger while dragging rather than snapping
                     // only at the end.
-                    var bodyHeightPx by remember { 0 }
-                    var dragStartWeight by remember { 0f }
-                    var liveWeight by remember { 0f }
-                    var draggingSplit by remember { false }
+                    var bodyHeightPx by remember { mutableStateOf(0) }
+                    var dragStartWeight by remember { mutableStateOf(0f) }
+                    var liveWeight by remember { mutableStateOf(0f) }
+                    var draggingSplit by remember { mutableStateOf(false) }
                     val effectiveWeight =
                         if (draggingSplit) liveWeight.coerceIn(0.2f, 0.8f) else viewportWeight
 
@@ -1042,8 +1042,8 @@ fun ScriptEditorSection(
             // Highlighting is a full scan of the script, so running it on every keystroke makes
             // typing quadratic in the edit. The previous highlight stays on screen while the new
             // one is computed, and the recompute is deferred until the typing pauses.
-            var highlightFor by remember { fieldValue.text }
-            var pendingHighlight by remember { fieldValue.text }
+            var highlightFor by remember { mutableStateOf(fieldValue.text) }
+            var pendingHighlight by remember { mutableStateOf(fieldValue.text) }
             LaunchedEffect(fieldValue.text) {
                 pendingHighlight = fieldValue.text
                 delay(120)
