@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.RotateRight
 import androidx.compose.material.icons.automirrored.outlined.Undo
@@ -1028,8 +1029,26 @@ fun ScriptEditorSection(
             // with the code. Roboto Mono advances 0.6 em per character; the small margin
             // covers the rounding.
             val charWidth = with(density) { (12.sp.toPx() * 0.62f).toDp() }
-            val longestLine = code.maxOfOrNull { it.length } ?: 0
-            val contentWidth = (longestLine * charWidth + 24.dp).coerceAtLeast(280.dp)
+            // The longest LINE, not the longest character. String is a CharSequence, so
+            // maxOfOrNull over it walks characters and Char has no length at all.
+            // This walks the characters once, counting as it goes: no list of lines is
+            // allocated, and the answer is cached so it is not recomputed on every
+            // recomposition of the editor.
+            val longestLine = remember(code) {
+                var longest = 0
+                var current = 0
+                for (ch in code) {
+                    if (ch == '\n') {
+                        if (current > longest) longest = current
+                        current = 0
+                    } else {
+                        current++
+                    }
+                }
+                if (current > longest) current else longest
+            }
+            // Dp.times(Int) exists; Int.times(Dp) does not. The order matters.
+            val contentWidth = (charWidth * longestLine + 24.dp).coerceAtLeast(280.dp)
             val contentHeight = with(density) { (lineHeightPx * lineCount + 4f).toDp() }
 
             Column(
