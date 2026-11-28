@@ -198,6 +198,28 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     private val _showLibraryPanel = MutableStateFlow(false)
     val showLibraryPanel: StateFlow<Boolean> = _showLibraryPanel.asStateFlow()
 
+    // ---------------- run sequence ----------------
+    // Counts how many runs have finished. The viewport uses it to give each result its own
+    // arrival: without a counter the arrival animation would only ever play once, the
+    // first time a model appeared.
+    private val _runSequence = MutableStateFlow(0)
+    val runSequence: StateFlow<Int> = _runSequence.asStateFlow()
+
+    // ---------------- API provider settings ----------------
+    // This lives in the ViewModel, not in the assistant sheet. The sheet used to own it as
+    // local state, so opening the settings from inside the sheet meant the state was
+    // destroyed the moment the sheet closed — the settings screen never appeared.
+    private val _showApiSettings = MutableStateFlow(false)
+    val showApiSettings: StateFlow<Boolean> = _showApiSettings.asStateFlow()
+
+    fun openApiSettings() {
+        _showApiSettings.value = true
+    }
+
+    fun closeApiSettings() {
+        _showApiSettings.value = false
+    }
+
     // ---------------- Photo → 3D surface ----------------
     // A surface of its own, not a tab inside the library sheet: picking a photo and reading
     // the machine's output is a different task from browsing saved scripts.
@@ -233,9 +255,49 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         val prefs = editorPrefs()
         prefs.getString("code", null)?.takeIf { it.isNotBlank() }?.let { _currentCode.value = it }
         prefs.getString("title", null)?.takeIf { it.isNotBlank() }?.let { _currentTitle.value = it }
-        // Run initial script on startup
-        executeCurrentScript()
+        restoreLastModel()
+
+        // Auto-run, but only a script that is known to be quick.
+        //
+        // Running the last script on every launch was a trap: a heavy script would start
+        // again on every open, and the user had to fight the app to get to the Stop button.
+        // The app now remembers how long the last run took. A script that finished fast may
+        // re-run, because it is known to be fast. A script that was slow, or that the user
+        // cancelled, waits in the editor for the user to press Run. The viewport still shows
+        // the last successful model, so the app opens looking complete rather than empty.
+        val lastMs = prefs.getLong("last_run_ms", -1L)
+        val cancelled = prefs.getBoolean("last_run_cancelled", false)
+        val worthAutoRunning = lastMs < 0L || (lastMs <= AUTO_RUN_SAFE_MS && !cancelled)
+        if (worthAutoRunning) {
+            executeCurrentScript()
+        }
     }
+
+    /**
+     * Puts the last successful model back in the viewport.
+     *
+     * Without this the app opened on an empty viewport even though the model was still on
+     * disk, which read as "the model failed to load" and sent the user tapping Run over and
+     * over. The model is a file, so restoring it is cheap.
+     */
+    private fun restoreLastModel() {
+        val dir = File(getApplication<Application>().cacheDir, "viewer")
+        val file = File(dir, "model.glb")
+        if (!file.exists() || file.length() == 0L) return
+        try {
+            _renderedResult.value = ExecutionResult(
+                success = true,
+                glbFilePath = file.absolutePath
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    /**
+     * A script that ran in under this long may be re-run automatically when the app opens.
+     * Anything slower waits for the user.
+     */
+    private val AUTO_RUN_SAFE_MS = 20_000L
 
     private fun editorPrefs() =
         getApplication<Application>().getSharedPreferences("bpy_editor", Context.MODE_PRIVATE)
@@ -300,6 +362,17 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Replaces the whole script (template, library item, AI output) as one undoable step. */
     private fun replaceCode(newCode: String) = updateCode(newCode, coalesce = false)
+
+    /**
+     * Loads a script the user opened from their files.
+     *
+     * One undoable step, and the file's name becomes the title, so the script reads as the
+     * thing it is rather than as an unnamed buffer.
+     */
+    fun openScriptFile(text: String, fileName: String) {
+        _currentTitle.value = fileName
+        replaceCode(text)
+    }
 
     /** Steps the editor back one entry. Returns false when there is nothing to undo. */
     fun undo(): Boolean {
@@ -482,7 +555,15 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
                 robloxPrep = robloxOptions
             )
         }
+        // Write the model's bytes to a file, off the main thread.
+        //
+        // The viewer used to receive the model as a base64 string through the JavaScript
+        // bridge. For a heavy model that string was tens of megabytes, built and copied on
+        // the UI thread, and the app stopped responding while it made its way to the
+        // renderer. A file moves the same bytes without ever becoming a string.
+        val result = result.withGlbFile(writeGlbToFile(result.glbBase64))
         _executionResult.value = result
+        _runSequence.value = _runSequence.value + 1
         // The viewport keeps the last good model: only a successful, renderable run replaces it.
         if (result.success && (result.glbBase64 != null || result.meshJson != null)) {
             _renderedResult.value = result
@@ -496,6 +577,30 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         }
         return result
     }
+
+    /**
+     * Writes the model's bytes to a file and returns where they went.
+     *
+     * The file lives in the cache, so the system may reclaim it; the app keeps the path in
+     * the result and falls back to the base64 if the file has gone.
+     */
+    private suspend fun writeGlbToFile(glbBase64: String?): String? = withContext(Dispatchers.IO) {
+        val b64 = glbBase64 ?: return@withContext null
+        try {
+            val payload = if (b64.startsWith("data:")) b64.substringAfter(',') else b64
+            val bytes = android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
+            val dir = File(getApplication<Application>().cacheDir, "viewer").apply { mkdirs() }
+            val file = File(dir, "model.glb")
+            file.writeBytes(bytes)
+            file.absolutePath
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** Attaches the model's file path to a result, if one was written. */
+    private fun ExecutionResult.withGlbFile(path: String?): ExecutionResult =
+        if (path == null) this else copy(glbFilePath = path)
 
     fun executeCurrentScript(forcePreview: Boolean = false) {
         // One run at a time. A second tap must not orphan the first job; orphaned jobs keep the
@@ -520,8 +625,26 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
             if (isActive) {
                 _isExecuting.value = false
                 _executionStatus.value = "Run Script"
+                // Remember how long this took, so the app knows next launch whether the
+                // script is safe to run again without the user asking. A cancelled run
+                // never reaches this line, so it cannot undo the cancel that was recorded.
+                recordRunOutcome(result.executionTimeMs, cancelled = false)
             }
         }
+    }
+
+    /**
+     * Records the outcome of the last run.
+     *
+     * The app uses this to decide whether the script may re-run when the app opens. A
+     * script that finished quickly is safe to repeat; one that was slow, or one the user
+     * cancelled, waits for the user.
+     */
+    private fun recordRunOutcome(durationMs: Long, cancelled: Boolean) {
+        editorPrefs().edit()
+            .putLong("last_run_ms", durationMs)
+            .putBoolean("last_run_cancelled", cancelled)
+            .apply()
     }
 
     /** A Python traceback is long and its useful part is the user_script line and the last line. */
@@ -598,11 +721,14 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
             if (bestResult != null && bestCode != code) {
                 sink("↩ Keeping the best version (earlier attempt had fewer errors)")
                 _currentCode.value = bestCode
-                _executionResult.value = bestResult
+                val kept = bestResult.withGlbFile(writeGlbToFile(bestResult.glbBase64))
+                _executionResult.value = kept
                 // Keep the viewport on the best model's geometry rather than the last attempt's.
-                if (bestResult.success && (bestResult.glbBase64 != null || bestResult.meshJson != null)) {
-                    _renderedResult.value = bestResult
+                if (kept.success && (kept.glbBase64 != null || kept.meshJson != null)) {
+                    _renderedResult.value = kept
                 }
+                // An AI script that took this long is not one to start again on its own.
+                recordRunOutcome(kept.executionTimeMs, cancelled = false)
             }
             if (bestKey >= 1_000_000) {
                 // Every attempt failed. Put the user's own script back rather than leaving a
@@ -865,7 +991,11 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         }
         scriptJob = null
         // The last good model stays in the viewport and the last logs stay in the drawer.
-        if (!silent) _runNotice.value = "Cancelled. The viewport still shows the last successful model."
+        if (!silent) {
+            _runNotice.value = "Cancelled. The viewport still shows the last successful model."
+            // A script the user cancelled is not one to start again on its own.
+            recordRunOutcome(0L, cancelled = true)
+        }
         _isExecuting.value = false
         _executionStatus.value = "Run Script"
     }
@@ -1026,17 +1156,28 @@ print("Importing ${_currentTitle.value} generated via BPy Model Lab...")
                     f
                 }
                 else -> { // GLB
-                    val glbBase64 = result.glbBase64?.substringAfter("base64,") ?: return
-                    val bytes = android.util.Base64.decode(glbBase64, android.util.Base64.DEFAULT)
+                    // The model is already on disk from the run. Copy it rather than
+                    // decoding the base64 again: for a heavy model that decode was tens of
+                    // megabytes of work for a file that was already written.
+                    val fromFile = result.glbFilePath?.let { File(it) }?.takeIf { it.exists() }
                     val f = File(cacheDir, "$filename.glb")
-                    FileOutputStream(f).use { it.write(bytes) }
+                    if (fromFile != null) {
+                        fromFile.copyTo(f, overwrite = true)
+                    } else {
+                        val glbBase64 = result.glbBase64?.substringAfter("base64,") ?: return
+                        val bytes = android.util.Base64.decode(glbBase64, android.util.Base64.DEFAULT)
+                        FileOutputStream(f).use { it.write(bytes) }
+                    }
                     f
                 }
             }
 
             val uri: Uri = FileProvider.getUriForFile(
                 context,
-                "${context.packageName}.filechosenProvider",
+                // The manifest declares the authority as ${applicationId}.fileprovider.
+                // A different suffix here made every export fail with "Couldn't find
+                // meta-data for provider with authority".
+                "${context.packageName}.fileprovider",
                 file
             )
 
@@ -1053,5 +1194,17 @@ print("Importing ${_currentTitle.value} generated via BPy Model Lab...")
         } catch (e: Exception) {
             Toast.makeText(context, "Export error: ${e.message}", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    /**
+     * Called when the ViewModel goes away.
+     *
+     * Without this the Blender process can outlive the app: the app is killed, the engine
+     * keeps running in its own process, and it burns the phone's battery and heat until
+     * something else kills it. The engine is ours, so it dies with us.
+     */
+    override fun onCleared() {
+        super.onCleared()
+        runCatching { NativeBlenderEngine.killEngineProcess(getApplication()) }
     }
 }

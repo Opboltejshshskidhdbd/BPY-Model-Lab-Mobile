@@ -2,6 +2,20 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import com.example.ui.theme.AtelierMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,6 +62,8 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ai.AiProvider
+import androidx.compose.ui.res.painterResource
+import com.example.R
 import com.example.engine.BpyTemplate
 import com.example.ui.BpyViewModel
 import com.example.ui.MAX_TITLE_LEN
@@ -240,6 +256,7 @@ fun BpyModelLabScreen(
     val executionResult by viewModel.executionResult.collectAsState()
     val renderedResult by viewModel.renderedResult.collectAsState()
     val runNotice by viewModel.runNotice.collectAsState()
+    val runSequence by viewModel.runSequence.collectAsState()
     val canUndo by viewModel.canUndo.collectAsState()
     val canRedo by viewModel.canRedo.collectAsState()
     val viewportWeight by viewModel.viewportWeight.collectAsState()
@@ -260,6 +277,21 @@ fun BpyModelLabScreen(
     val showRobloxPanel by viewModel.showRobloxPanel.collectAsState()
     val showLibraryPanel by viewModel.showLibraryPanel.collectAsState()
     val showPhotoSurface by viewModel.showPhotoSurface.collectAsState()
+    val showApiSettings by viewModel.showApiSettings.collectAsState()
+
+    // Open a script from the phone's files, instead of pasting a thousand lines through
+    // a keyboard. The picker takes any text file; a .py file is what it is usually for.
+    val openScriptFile = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        val chosen = uri ?: return@rememberLauncherForActivityResult
+        val text = runCatching {
+            context.contentResolver.openInputStream(chosen)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull()
+        if (!text.isNullOrBlank()) {
+            viewModel.openScriptFile(text, chosen.lastPathSegment ?: "script.py")
+        }
+    }
     val isNativeAvailable = viewModel.isNativeAvailable
     val executionStatus by viewModel.executionStatus.collectAsState()
     val canFallbackToPreview by viewModel.canFallbackToPreview.collectAsState()
@@ -275,18 +307,15 @@ fun BpyModelLabScreen(
                         modifier = Modifier.clickable { viewModel.setShowLibraryPanel(true) }
                     ) {
                         Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(BlenderOrange),
+                            modifier = Modifier.size(28.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                "B",
-                                color = InkOnPigment,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 16.sp,
-                                fontFamily = SpaceGroteskFontFamily
+                            // The Atelier B: the same mark as the launcher icon, on a tile of
+                            // the room so the extrusion still reads against the top bar.
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_app_mark),
+                                contentDescription = "BPy Model Lab",
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
@@ -395,44 +424,56 @@ fun BpyModelLabScreen(
             )
         },
         floatingActionButton = {
-            if (isExecuting) {
-                ExtendedFloatingActionButton(
-                    onClick = { viewModel.cancelExecution() },
-                    containerColor = ErrorRed,
-                    contentColor = InkOnPigment,
-                    icon = {
-                        Icon(Icons.Default.Stop, contentDescription = "Cancel")
-                    },
-                    text = {
-                        Text(
-                            executionStatus,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = SpaceGroteskFontFamily
-                        )
-                    },
-                    modifier = Modifier
-                        .padding(bottom = 8.dp)
-                        .testTag("cancel_script_button")
-                )
-            } else {
-                ExtendedFloatingActionButton(
-                    onClick = { viewModel.executeCurrentScript() },
-                    containerColor = BlenderOrange,
-                    contentColor = InkOnPigment,
-                    icon = {
-                        Icon(Icons.Default.PlayArrow, contentDescription = "Run Script")
-                    },
-                    text = {
-                        Text(
-                            "Run Script",
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = SpaceGroteskFontFamily
-                        )
-                    },
-                    modifier = Modifier
-                        .padding(bottom = 8.dp)
-                        .testTag("run_script_button")
-                )
+            // The primary action changes identity when a run starts: Run becomes Cancel, and
+            // the label becomes the live status. A fade-through says "this is the same
+            // control, now doing something else"; a hard cut looks like two buttons.
+            AnimatedContent(
+                targetState = isExecuting,
+                transitionSpec = {
+                    fadeIn(tween(AtelierMotion.FEEDBACK_MS)) togetherWith
+                        fadeOut(tween(AtelierMotion.EXIT_MS))
+                },
+                label = "run action"
+            ) { running ->
+                if (running) {
+                    ExtendedFloatingActionButton(
+                        onClick = { viewModel.cancelExecution() },
+                        containerColor = ErrorRed,
+                        contentColor = InkOnPigment,
+                        icon = {
+                            Icon(Icons.Default.Stop, contentDescription = "Cancel")
+                        },
+                        text = {
+                            Text(
+                                executionStatus,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = SpaceGroteskFontFamily
+                            )
+                        },
+                        modifier = Modifier
+                            .padding(bottom = 8.dp)
+                            .testTag("cancel_script_button")
+                    )
+                } else {
+                    ExtendedFloatingActionButton(
+                        onClick = { viewModel.executeCurrentScript() },
+                        containerColor = BlenderOrange,
+                        contentColor = InkOnPigment,
+                        icon = {
+                            Icon(Icons.Default.PlayArrow, contentDescription = "Run Script")
+                        },
+                        text = {
+                            Text(
+                                "Run Script",
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = SpaceGroteskFontFamily
+                            )
+                        },
+                        modifier = Modifier
+                            .padding(bottom = 8.dp)
+                            .testTag("run_script_button")
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -456,6 +497,11 @@ fun BpyModelLabScreen(
                     var bodyHeightPx by remember { mutableStateOf(0) }
                     var dragStartWeight by remember { mutableStateOf(0f) }
                     var liveWeight by remember { mutableStateOf(0f) }
+                    // The drag distance so far, in pixels. `dragAmount` is the movement since
+                    // the previous event, not since the drag began, so it has to be
+                    // accumulated. Without this the divider snapped back to the start
+                    // position on every frame and fought the finger.
+                    var dragTotalPx by remember { mutableStateOf(0f) }
                     var draggingSplit by remember { mutableStateOf(false) }
                     val effectiveWeight =
                         if (draggingSplit) liveWeight.coerceIn(0.2f, 0.8f) else viewportWeight
@@ -474,7 +520,12 @@ fun BpyModelLabScreen(
                         ) {
                             Model3DViewer(
                                 meshJson = renderedResult?.meshJson,
-                                glbBase64 = renderedResult?.glbBase64,
+                                // The model comes from a file when it can. The base64 is only
+                                // the fallback for a model written before this change.
+                                glbBase64 = renderedResult?.glbBase64?.takeIf {
+                                    renderedResult?.glbFilePath == null
+                                },
+                                glbUrl = renderedResult?.glbFilePath?.let { "file://$it" },
                                 isWireframe = isWireframe,
                                 autoRotate = autoRotate,
                                 showGrid = showGrid,
@@ -495,6 +546,7 @@ fun BpyModelLabScreen(
                                 onSelectPreset = { viewModel.setCameraPreset(it) },
                                 onShowLogs = { viewModel.setShowLogsDrawer(true) },
                                 result = executionResult,
+                                runSequence = runSequence,
                                 modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
                             )
                         }
@@ -511,12 +563,14 @@ fun BpyModelLabScreen(
                                             draggingSplit = true
                                             dragStartWeight = viewportWeight
                                             liveWeight = viewportWeight
+                                            dragTotalPx = 0f
                                         },
                                         onDrag = { change, dragAmount ->
                                             change.consume()
                                             if (bodyHeightPx > 0) {
+                                                dragTotalPx += dragAmount.y
                                                 liveWeight = (dragStartWeight +
-                                                    dragAmount.y / bodyHeightPx).coerceIn(0.2f, 0.8f)
+                                                    dragTotalPx / bodyHeightPx).coerceIn(0.2f, 0.8f)
                                             }
                                         },
                                         onDragEnd = {
@@ -530,13 +584,25 @@ fun BpyModelLabScreen(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            // A visible grip, so the divider reads as draggable.
+                            // A visible grip, so the divider reads as draggable. While it is
+                            // held it grows a little and turns ember: the boundary between
+                            // viewport and editor should read as something the user has in
+                            // their hand.
+                            val gripScale by animateFloatAsState(
+                                targetValue = if (draggingSplit) 1.35f else 1f,
+                                animationSpec = tween(AtelierMotion.TOUCH_MS),
+                                label = "grip"
+                            )
                             Box(
                                 modifier = Modifier
                                     .width(36.dp)
                                     .height(3.dp)
                                     .clip(RoundedCornerShape(2.dp))
                                     .background(if (draggingSplit) BlenderOrange else HairlineUmber)
+                                    .graphicsLayer {
+                                        scaleX = gripScale
+                                        scaleY = gripScale
+                                    }
                             )
                         }
 
@@ -549,6 +615,7 @@ fun BpyModelLabScreen(
                             ScriptEditorSection(
                                 codeFlow = viewModel.currentCode,
                                 onCodeChange = { viewModel.updateCode(it) },
+                                onOpenFile = { openScriptFile.launch(arrayOf("text/*", "application/x-python", "*/*")) },
                                 onInsertSnippet = { viewModel.insertSnippet(it) },
                                 canUndo = canUndo,
                                 canRedo = canRedo,
@@ -606,21 +673,23 @@ fun BpyModelLabScreen(
         }
     }
 
-    // Panels
+    // Panels.
+    //
+    // These are overlays, not alternatives: the model manager has to be able to open on
+    // top of the Photo → 3D surface. An early `return` for the photo surface used to stop
+    // the model manager branch from ever being reached, so tapping "Model manager" set
+    // the flag but showed nothing until the photo surface was closed.
     if (showPhotoSurface) {
-        // The Photo → 3D surface owns the whole screen: it is a different task from
-        // browsing scripts, so it does not live inside a sheet.
         PhotoTo3DScreen(
             viewModel = viewModel,
             onBack = { viewModel.closePhotoSurface() }
         )
-        return
     }
 
-    // System Back must close the Photo → 3D surface, not exit the app. Material's
+    // System Back must close the topmost thing, not exit the app. Material's
     // ModalBottomSheet handles its own dismissal; a hand-built full-screen destination
     // has to opt in.
-    BackHandler(enabled = showPhotoSurface) {
+    BackHandler(enabled = showPhotoSurface && !showNeuralPanel) {
         viewModel.closePhotoSurface()
     }
 
@@ -675,6 +744,78 @@ fun BpyModelLabScreen(
 }
 
 @Composable
+/** One line of the machine's own log. */
+@Composable
+private fun LogLine(log: String) {
+    Text(
+        "• " + log.removePrefix("~"),
+        color = TextSecondary,
+        fontSize = 11.sp,
+        fontFamily = RobotoMonoFontFamily
+    )
+}
+
+/**
+ * What the last run brought back.
+ *
+ * The badge is the app's one authored moment, so it says exactly what happened and
+ * nothing more: the geometry that came back, and the time it took. A success is marked
+ * in Signal Cyan and a failure in Warning Amber — the two colours the Signal Rule
+ * already reserves for machine state.
+ */
+@Composable
+private fun RunArrivalBadge(result: com.example.data.model.ExecutionResult) {
+    val ok = result.success
+    val accent = if (ok) SignalCyan else WarningAmber
+    Surface(
+        color = PanelCharcoal.copy(alpha = 0.94f),
+        shape = RoundedCornerShape(8.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, accent)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(accent)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (ok) {
+                    val v = result.vertexCount
+                    val f = result.faceCount
+                    val t = result.executionTimeMs
+                    val body = if (v > 0) "${formatCount(v)} verts · ${formatCount(f)} faces" else "No geometry"
+                    if (t > 0) "$body · ${formatDuration(t)}" else body
+                } else {
+                    "Run failed"
+                },
+                color = TextPrimary,
+                fontSize = 11.sp,
+                fontFamily = RobotoMonoFontFamily,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/** 18432 becomes "18,432" — the machine's voice is monospace, so it reads as a readout. */
+private fun formatCount(n: Int): String {
+    val s = n.toString()
+    if (s.length <= 3) return s
+    return s.reversed().chunked(3).joinToString(",").reversed()
+}
+
+/** Milliseconds, but only as long as it needs to be. */
+private fun formatDuration(ms: Long): String = when {
+    ms < 1000 -> "${ms}ms"
+    ms < 60_000 -> String.format(java.util.Locale.US, "%.1fs", ms / 1000.0)
+    else -> String.format(java.util.Locale.US, "%dm %02ds", ms / 60_000, (ms % 60_000) / 1000)
+}
+
 fun ViewportControlsOverlay(
     isWireframe: Boolean,
     autoRotate: Boolean,
@@ -688,6 +829,7 @@ fun ViewportControlsOverlay(
     onSelectPreset: (String) -> Unit,
     onShowLogs: () -> Unit,
     result: com.example.data.model.ExecutionResult?,
+    runSequence: Int = 0,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -695,6 +837,31 @@ fun ViewportControlsOverlay(
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        // ---- the arrival ----------------------------------------------
+        // The one authored moment in the app. A script became an object, and the overlay
+        // says what came back: how many vertices, how many faces, how long it took. It
+        // arrives with an exponential ease-out and a short rise, then sits there as a
+        // record of the current model.
+        //
+        // Keyed on the run counter rather than on the result, so every run gets the
+        // arrival instead of only the first one of the session.
+        AnimatedContent(
+            targetState = runSequence,
+            transitionSpec = {
+                val arrive = fadeIn(tween(AtelierMotion.ARRIVAL_MS, easing = AtelierMotion.Arrival)) +
+                    slideInVertically(
+                        animationSpec = tween(AtelierMotion.ARRIVAL_MS, easing = AtelierMotion.Arrival),
+                        initialOffsetY = { it / 4 }
+                    )
+                arrive togetherWith fadeOut(tween(AtelierMotion.EXIT_MS))
+            },
+            label = "run arrival"
+        ) { sequence ->
+            if (sequence > 0 && result != null) {
+                RunArrivalBadge(result)
+            }
+        }
+
         // Camera Presets Row
         Surface(
             color = PanelCharcoal,
@@ -912,6 +1079,7 @@ private fun EditorToolbarAction(
 fun ScriptEditorSection(
     codeFlow: StateFlow<String>,
     onCodeChange: (String) -> Unit,
+    onOpenFile: () -> Unit,
     onInsertSnippet: (String) -> Unit,
     canUndo: Boolean = false,
     canRedo: Boolean = false,
@@ -951,6 +1119,14 @@ fun ScriptEditorSection(
                     label = "Redo",
                     enabled = canRedo,
                     onClick = onRedo
+                )
+            }
+            item(key = "open") {
+                EditorToolbarAction(
+                    icon = Icons.Outlined.FolderOpen,
+                    label = "Open",
+                    enabled = true,
+                    onClick = onOpenFile
                 )
             }
 
@@ -1028,7 +1204,13 @@ fun ScriptEditorSection(
             // logical line stays one visual line — that is what keeps the numbers aligned
             // with the code. Roboto Mono advances 0.6 em per character; the small margin
             // covers the rounding.
-            val charWidth = with(density) { (12.sp.toPx() * 0.62f).toDp() }
+            // The width factor starts at Roboto Mono's real advance (0.6 em) plus a margin,
+            // and corrects itself: if any line still wraps, the factor grows until none do.
+            // A single wrapped line adds a visual line, which pushes the code ahead of the
+            // numbers — on a 406-line script four wrapped lines put the last line four
+            // numbers out of step.
+            var widthFactor by remember { mutableStateOf(0.62f) }
+            val charWidth = with(density) { (12.sp.toPx() * widthFactor).toDp() }
             // The longest LINE, not the longest character. String is a CharSequence, so
             // maxOfOrNull over it walks characters and Char has no length at all.
             // This walks the characters once, counting as it goes: no list of lines is
@@ -1147,7 +1329,16 @@ fun ScriptEditorSection(
                                 // internally and the shared scroll drives both.
                                 .height(contentHeight)
                                 .padding(start = 8.dp)
-                                .testTag("code_editor_input")
+                                .testTag("code_editor_input"),
+                            onTextLayout = { layout ->
+                                // lineCount is the number of VISUAL lines. If it is larger
+                                // than the number of logical lines, something wrapped, and
+                                // the code would drift out of step with the gutter.
+                                val visualLines = layout.lineCount
+                                if (visualLines > lineCount && widthFactor < 1.4f) {
+                                    widthFactor = (widthFactor + 0.04f).coerceAtMost(1.4f)
+                                }
+                            }
                         )
                     }
                 }
@@ -1409,27 +1600,28 @@ fun ScriptLibrarySheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Roblox preparation lives here rather than in the top bar: it is a real export mode,
-            // but it is not something every run needs, and the top bar had grown to five actions.
-            OutlinedButton(
-                onClick = {
-                    viewModel.setShowRobloxPanel(true)
-                    onDismiss()
-                },
-                modifier = Modifier.fillMaxWidth(),
-                border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber)
-            ) {
-                Icon(
-                    Icons.Default.ViewInAr,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = TextSecondary
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Roblox export settings", color = TextSecondary)
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
+            // Roblox preparation is hidden for now. The feature is complete and still in the
+            // code — it is simply not offered yet, because the studio side of the project
+            // is not ready and the setting was confusing people who never use it. Turn it
+            // back on by restoring this button.
+            //
+            // OutlinedButton(
+            //     onClick = {
+            //         viewModel.setShowRobloxPanel(true)
+            //         onDismiss()
+            //     },
+            //     modifier = Modifier.fillMaxWidth(),
+            //     border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber)
+            // ) {
+            //     Icon(
+            //         Icons.Default.ViewInAr,
+            //         contentDescription = null,
+            //         modifier = Modifier.size(16.dp),
+            //         tint = TextSecondary
+            //     )
+            //     Spacer(modifier = Modifier.width(8.dp))
+            //     Text("Roblox export settings", color = TextSecondary)
+            // }
 
             if (selectedTab == 0) {
                 val examples = viewModel.exampleTemplates
@@ -1601,7 +1793,8 @@ fun AiAssistantSheet(
     val currentProvider by viewModel.currentAiProvider.collectAsState()
     var promptText by remember { mutableStateOf("") }
 
-    var showApiKeySheet by remember { mutableStateOf(false) }
+    // The settings screen is opened through the ViewModel: state held inside this sheet
+    // died with the sheet.
 
     // The first-run hints show until the user has generated once, then get out of the way.
     var showFirstRunHints by remember { mutableStateOf(viewModel.hasGeneratedBefore()) }
@@ -1650,7 +1843,7 @@ fun AiAssistantSheet(
                     // Close the assistant sheet first. Two stacked sheets is what broke the
                     // keyboard, and the API screen is a full-screen destination anyway.
                     viewModel.setShowAiSheet(false)
-                    showApiKeySheet = true
+                    viewModel.openApiSettings()
                 },
                 shape = RoundedCornerShape(8.dp),
                 color = PanelRaised,
@@ -1705,7 +1898,18 @@ fun AiAssistantSheet(
             // The first time someone opens the assistant, they need to know three things that
             // are otherwise invisible: the helper library is preloaded, a free offline generator
             // exists that needs no key and no internet, and Blender itself runs on the phone.
-            if (showFirstRunHints) {
+            // The first-run card arrives once. It is not hidden by default and then
+            // revealed: it is simply there the first time, and it eases in rather than
+            // snapping into place.
+            AnimatedVisibility(
+                visible = showFirstRunHints,
+                enter = fadeIn(tween(AtelierMotion.FEEDBACK_MS)) +
+                    expandVertically(
+                        animationSpec = tween(AtelierMotion.FEEDBACK_MS, easing = AtelierMotion.Standard),
+                        expandFrom = Alignment.Top
+                    ),
+                exit = fadeOut(tween(AtelierMotion.EXIT_MS))
+            ) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = PanelRaised,
@@ -1738,8 +1942,8 @@ fun AiAssistantSheet(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
             }
+            if (showFirstRunHints) Spacer(modifier = Modifier.height(12.dp))
 
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -1767,7 +1971,21 @@ fun AiAssistantSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            if (isAiThinking) {
+            // The machine's own panel. It arrives rather than appears: the panel is the
+            // app reporting that it has started working, and a hard cut loses that.
+            AnimatedVisibility(
+                visible = isAiThinking,
+                enter = fadeIn(tween(AtelierMotion.FEEDBACK_MS)) +
+                    expandVertically(
+                        animationSpec = tween(AtelierMotion.FEEDBACK_MS, easing = AtelierMotion.Standard),
+                        expandFrom = Alignment.Top
+                    ),
+                exit = fadeOut(tween(AtelierMotion.EXIT_MS)) +
+                    shrinkVertically(
+                        animationSpec = tween(AtelierMotion.EXIT_MS),
+                        shrinkTowards = Alignment.Top
+                    )
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1790,13 +2008,26 @@ fun AiAssistantSheet(
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    for (log in thinkingLogs.takeLast(14)) {
-                        Text(
-                            "• " + log.removePrefix("~"),
-                            color = TextSecondary,
-                            fontSize = 11.sp,
-                            fontFamily = RobotoMonoFontFamily
-                        )
+                    val visibleLogs = thinkingLogs.takeLast(14)
+                    for ((index, log) in visibleLogs.withIndex()) {
+                        val isNewest = index == visibleLogs.lastIndex
+                        if (isNewest) {
+                            // Only the newest line arrives. Animating every line would make
+                            // the log flicker while it streams; the last line is the one
+                            // that carries news.
+                            AnimatedContent(
+                                targetState = log,
+                                transitionSpec = {
+                                    fadeIn(tween(AtelierMotion.FEEDBACK_MS)) togetherWith
+                                        fadeOut(tween(AtelierMotion.EXIT_MS))
+                                },
+                                label = "log line"
+                            ) { text ->
+                                LogLine(text)
+                            }
+                        } else {
+                            LogLine(log)
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
@@ -1814,24 +2045,35 @@ fun AiAssistantSheet(
                     .fillMaxWidth()
                     .testTag("generate_ai_button")
             ) {
-                Text(
-                    if (isAiThinking) "Formulating 3D Geometry..." else "Generate & Run BPY Script",
-                    color = InkOnPigment,
-                    fontWeight = FontWeight.Bold
-                )
+                // The label swaps when the work starts. A fade-through says the same button
+                // has changed state; a hard cut reads as the button being replaced.
+                AnimatedContent(
+                    targetState = isAiThinking,
+                    transitionSpec = {
+                        fadeIn(tween(AtelierMotion.FEEDBACK_MS)) togetherWith
+                            fadeOut(tween(AtelierMotion.EXIT_MS))
+                    },
+                    label = "generate label"
+                ) { thinking ->
+                    Text(
+                        if (thinking) "Formulating 3D Geometry..." else "Generate & Run BPY Script",
+                        color = InkOnPigment,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     }
 
-    if (showApiKeySheet) {
+    if (showApiSettings) {
         // A full-screen destination, not a bottom sheet. It used to be a sheet opened from
         // inside the assistant sheet, and two stacked bottom sheets with the keyboard open
         // is a broken combination: closing the keyboard took the whole screen down.
-        BackHandler(enabled = true) { showApiKeySheet = false }
+        BackHandler(enabled = true) { viewModel.closeApiSettings() }
         ApiKeyConfigurationScreen(
             viewModel = viewModel,
             startProvider = currentProvider,
-            onDismiss = { showApiKeySheet = false }
+            onDismiss = { viewModel.closeApiSettings() }
         )
     }
 }
@@ -1895,7 +2137,17 @@ fun LogsBottomSheet(
             Spacer(modifier = Modifier.height(12.dp))
             // Plain-language outcome, above the technical detail. When the last run did not
             // replace the viewport, this is the line that explains why the model looks unchanged.
-            if (!notice.isNullOrBlank()) {
+            // The notice arrives rather than appearing: it is the one thing in the log
+            // drawer the user must not miss, and it is worth the quarter-second.
+            AnimatedVisibility(
+                visible = !notice.isNullOrBlank(),
+                enter = fadeIn(tween(AtelierMotion.FEEDBACK_MS)) +
+                    slideInVertically(
+                        animationSpec = tween(AtelierMotion.FEEDBACK_MS, easing = AtelierMotion.Standard),
+                        initialOffsetY = { -it / 3 }
+                    ),
+                exit = fadeOut(tween(AtelierMotion.EXIT_MS))
+            ) {
                 Surface(
                     color = WarningAmber.copy(alpha = 0.12f),
                     shape = RoundedCornerShape(8.dp),
@@ -1914,15 +2166,15 @@ fun LogsBottomSheet(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            notice,
+                            notice.orEmpty(),
                             color = TextPrimary,
                             fontSize = 12.sp,
                             lineHeight = 17.sp
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
             }
+            if (!notice.isNullOrBlank()) Spacer(modifier = Modifier.height(10.dp))
             Surface(
                 color = EditorBackground,
                 shape = RoundedCornerShape(8.dp),

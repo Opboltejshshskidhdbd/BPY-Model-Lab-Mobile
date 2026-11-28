@@ -29,6 +29,7 @@ import org.json.JSONObject
 fun Model3DViewer(
     meshJson: String?,
     glbBase64: String?,
+    glbUrl: String? = null,
     isWireframe: Boolean = false,
     autoRotate: Boolean = false,
     showGrid: Boolean = true,
@@ -84,7 +85,7 @@ fun Model3DViewer(
                             post {
                                 webViewHolder.isReady = true
                                 loaded = true
-                                webViewHolder.loadModel(meshJson, glbBase64)
+                                webViewHolder.loadModel(meshJson, glbBase64, glbUrl)
                                 webViewHolder.setWireframe(isWireframe)
                                 webViewHolder.setAutoRotate(autoRotate)
                                 webViewHolder.toggleGrid(showGrid)
@@ -99,7 +100,7 @@ fun Model3DViewer(
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
                             webViewHolder.isReady = true
-                            webViewHolder.loadModel(meshJson, glbBase64)
+                            webViewHolder.loadModel(meshJson, glbBase64, glbUrl)
                             webViewHolder.setWireframe(isWireframe)
                             webViewHolder.setAutoRotate(autoRotate)
                             webViewHolder.toggleGrid(showGrid)
@@ -114,7 +115,7 @@ fun Model3DViewer(
             },
             update = {
                 if (webViewHolder.isReady) {
-                    webViewHolder.loadModel(meshJson, glbBase64)
+                    webViewHolder.loadModel(meshJson, glbBase64, glbUrl)
                     webViewHolder.setWireframe(isWireframe)
                     webViewHolder.setAutoRotate(autoRotate)
                     webViewHolder.toggleGrid(showGrid)
@@ -147,14 +148,21 @@ class WebViewHolder {
     private var lastRefDummy: Boolean? = null
     private var lastPreset: String? = null
 
-    fun loadModel(meshJson: String?, glbBase64: String?) {
-        val currentKey = meshJson?.hashCode()?.toString() ?: glbBase64?.hashCode()?.toString()
+    fun loadModel(meshJson: String?, glbBase64: String?, glbUrl: String? = null) {
+        val currentKey = meshJson?.hashCode()?.toString()
+            ?: glbUrl?.hashCode()?.toString()
+            ?: glbBase64?.hashCode()?.toString()
         if (currentKey == lastKey && lastKey != null) return
         lastKey = currentKey
 
         if (meshJson != null && meshJson.isNotBlank()) {
             val escaped = JSONObject.quote(meshJson)
             val script = "if (window.loadMeshJson) { window.loadMeshJson($escaped); }"
+            webView?.post { webView?.evaluateJavascript(script, null) }
+        } else if (glbUrl != null && glbUrl.isNotBlank()) {
+            // A file URL. The model never becomes a string, so a heavy model cannot stall
+            // the app on the way to the renderer.
+            val script = "if (window.loadGlbUrl) { window.loadGlbUrl('$glbUrl'); }"
             webView?.post { webView?.evaluateJavascript(script, null) }
         } else if (glbBase64 != null && glbBase64.isNotBlank()) {
             val script = "if (window.loadGlbBase64) { window.loadGlbBase64('$glbBase64'); }"

@@ -55,9 +55,10 @@ object DeviceProfile {
         if (info.freeStorageMb < needStorageMb) {
             return Assessment(Fit.NO, "Needs about $needStorageMb MB free storage, you have ${info.freeStorageMb} MB")
         }
-        val large = v.id == "large"
-        val good = if (large) 10_000L else 7_000L
-        val ok = if (large) 7_000L else 5_000L
+        // The fp32 ONNX bundle needs roughly 3.35 GB of weights, and the decoder queries
+        // a dense grid on top of that. These thresholds are for that one model.
+        val good = 10_000L
+        val ok = 7_000L
         val ram = info.totalRamMb
         return when {
             ram >= good -> Assessment(Fit.GOOD, "$ram MB RAM is plenty for this model")
@@ -70,10 +71,9 @@ object DeviceProfile {
     /** The variant that fits best, or null when none fits. */
     fun best(info: Info): TripoSrModelStore.Variant? {
         val rank = TripoSrModelStore.VARIANTS.map { it to assess(info, it).fit }
-        return rank.filter { it.second != Fit.NO }.minByOrNull { (v, fit) ->
-            // prefer the smaller download among variants with the same fit
-            fit.ordinal * 10 + (if (v.id == "compact") 0 else 1)
-        }?.first
+        return rank.filter { it.second != Fit.NO }
+            .minByOrNull { (v, fit) -> fit.ordinal * 10 + (if (v.approxBytes < 2_000_000_000L) 0 else 1) }
+            ?.first
     }
 
     fun recommendedQuality(info: Info): TripoSrEngine.Quality = when {

@@ -278,6 +278,61 @@
       }
     };
 
+    // Load GLB from a file URL.
+    //
+    // This is the path a real model takes. Passing the model as a base64 string through the
+    // JavaScript bridge was the reason a heavy model froze the app: a ten-megabyte GLB
+    // became a fourteen-megabyte string, and that string was built and copied on the UI
+    // thread before it ever reached the renderer. Reading the file instead means the
+    // bytes never become a string at all.
+    window.loadGlbUrl = function(url) {
+      try {
+        const loader = new THREE.GLTFLoader();
+        loader.load(url, function(gltf) {
+          clearCurrentModel();
+          const model = gltf.scene;
+
+          let totalVerts = 0;
+          let totalFaces = 0;
+
+          model.traverse(function(child) {
+            if (child.isMesh) {
+              child.castShadow = true;
+              child.receiveShadow = true;
+              if (child.geometry) {
+                const pos = child.geometry.attributes.position;
+                if (pos) totalVerts += pos.count;
+                if (child.geometry.index) {
+                  totalFaces += child.geometry.index.count / 3;
+                } else if (pos) {
+                  totalFaces += pos.count / 3;
+                }
+              }
+              if (child.material) {
+                child.material.transparent = false;
+                child.material.opacity = 1.0;
+                child.material.depthWrite = true;
+                child.material.depthTest = true;
+                child.material.side = THREE.DoubleSide;
+                if (isWireframeMode) {
+                  child.material.wireframe = true;
+                }
+              }
+            }
+          });
+
+          currentMeshGroup.add(model);
+          fitCamera('iso');
+          updateStats(totalVerts, Math.round(totalFaces));
+          requestRender();
+        }, function(err) {
+          console.error("GLTF load error:", err);
+        });
+      } catch (e) {
+        console.error("loadGlbUrl error:", e);
+      }
+    };
+
     // Load GLB via ArrayBuffer
     window.loadGlbBase64 = function(base64Data) {
       try {

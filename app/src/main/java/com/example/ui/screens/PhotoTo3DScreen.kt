@@ -37,6 +37,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import com.example.ui.theme.AtelierMotion
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -355,12 +361,23 @@ private fun Plate(
                 if (loaded == null) {
                     CircularProgressPlaceholder()
                 } else {
-                    Image(
-                        bitmap = loaded.asImageBitmap(),
-                        contentDescription = "Selected photograph",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    // The plate filling is the moment the photograph becomes the subject of
+                    // this surface, so it arrives rather than appears.
+                    AnimatedContent(
+                        targetState = loaded,
+                        transitionSpec = {
+                            fadeIn(tween(AtelierMotion.ARRIVAL_MS, easing = AtelierMotion.Arrival)) togetherWith
+                                fadeOut(tween(AtelierMotion.EXIT_MS))
+                        },
+                        label = "plate"
+                    ) { image ->
+                        Image(
+                            bitmap = image.asImageBitmap(),
+                            contentDescription = "Selected photograph",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
         }

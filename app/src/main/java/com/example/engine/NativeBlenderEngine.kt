@@ -126,6 +126,10 @@ object NativeBlenderEngine {
         // 6. Check if first run (extracting runtime)
         val runtimeMarker = File(context.filesDir, "blender/5.3")
         val isFirstRun = !runtimeMarker.exists()
+
+        // The run is allowed ten minutes. A user who needs longer should raise this
+        // rather than have the app decide what they wanted; the Stop button is always
+        // there for a run that is going the wrong way.
         val timeoutMs = 600_000L
 
         if (isFirstRun) {
@@ -161,8 +165,13 @@ object NativeBlenderEngine {
         }
 
         // 8. Polling loop
+        //
+        // The loop ends when the engine writes its result, when the engine dies, or when
+        // the run reaches its ten-minute limit. While it waits it tells the user what is
+        // happening, so a long run never looks like a stuck one.
         val pollIntervalMs = 500L
         var elapsed = 0L
+        var lastReportMs = 0L
 
         while (elapsed < timeoutMs) {
             delay(pollIntervalMs)
@@ -173,20 +182,28 @@ object NativeBlenderEngine {
                 break
             }
 
-            // At 8 seconds: check if process died prematurely before creating result
-            if (elapsed >= 8000L) {
-                val isAlive = isEngineProcessAlive(context)
-                if (!isAlive && !resultFile.exists()) {
-                    logs.add("ERROR: Engine process died prematurely during initialization.")
-                    killEngineProcess(context)
-                    bringMainActivityToFront(context)
-                    return@withContext ExecutionResult(
-                        success = false,
-                        executionTimeMs = System.currentTimeMillis() - startTime,
-                        logs = logs,
-                        errorMessage = "Engine process exited unexpectedly."
-                    )
-                }
+            // The engine died without producing a result.
+            if (elapsed >= 2000L && !isEngineProcessAlive(context) && !resultFile.exists()) {
+                logs.add("ERROR: Engine process died prematurely during initialization.")
+                killEngineProcess(context)
+                bringMainActivityToFront(context)
+                return@withContext ExecutionResult(
+                    success = false,
+                    executionTimeMs = System.currentTimeMillis() - startTime,
+                    logs = logs,
+                    errorMessage = "Engine process exited unexpectedly."
+                )
+            }
+
+            // ---- tell the user what the machine is doing -------------------
+            // Every two seconds is often enough to be reassuring and rare enough not to
+            // flood the status line.
+            if (elapsed - lastReportMs >= 2000L) {
+                lastReportMs = elapsed
+                val mins = elapsed / 60_000
+                val secs = (elapsed % 60_000) / 1000
+                val clock = if (mins > 0) "${mins}m ${secs}s" else "${secs}s"
+                onProgress("Running Blender... ${clock}")
             }
         }
 

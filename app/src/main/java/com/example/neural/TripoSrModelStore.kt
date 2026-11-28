@@ -29,14 +29,24 @@ object TripoSrModelStore {
         val note: String
     )
 
+    /**
+     * One model, not two.
+     *
+     * There used to be a "compact" (1.6 GB) and a "large" (3.4 GB) variant. Both pointed at
+     * different Hugging Face repositories, but those two repositories turned out to contain
+     * byte-identical files: `triplane.onnx_data` at 3.349 GB in both. The 1.6 GB figure came
+     * from a README that itself says the bundle is about 3.4 GB. Offering the same download
+     * twice under two names only wasted the user's data and their patience.
+     *
+     * The real fp32 ONNX bundle is about 3.35 GB. The upstream PyTorch checkpoint is
+     * 1.68 GB, but ONNX Runtime cannot read that. A fp16 export would be roughly half
+     * the size, and [choose] prefers one automatically if the repository ever gains it.
+     */
     val VARIANTS: List<Variant> = listOf(
         Variant(
-            "compact", "TripoSR compact", "Heliosoph/triposr-onnx", 1_700_000_000L,
-            "About 1.6 GB of weights (per its README), MIT licence stated in the repository. Start with this one."
-        ),
-        Variant(
-            "large", "TripoSR large export", "brodatech/triposr-onnx", 3_400_000_000L,
-            "The same model exported bigger (about 3.4 GB measured). Only use it if the compact one does not work."
+            "triposr", "TripoSR", "Heliosoph/triposr-onnx", 3_350_000_000L,
+            "About 3.35 GB. The full fp32 weights in ONNX form, downloaded once and kept on " +
+                "this phone. The photo never leaves the device."
         )
     )
 
@@ -70,16 +80,29 @@ object TripoSrModelStore {
 
     private fun marker(context: Context, v: Variant) = File(variantDir(context, v), "READY.txt")
 
-    /** Earlier builds saved the files straight into models/triposr (that was the large export): move them over. */
+    /**
+     * Earlier builds saved the model files straight into models/triposr, and later ones
+     * used per-variant folders named "compact" and "large". Move anything found into the
+     * one folder that exists now, so a model the user already downloaded is not fetched
+     * a second time.
+     */
     private fun migrateLegacy(context: Context) {
         val legacy = root(context)
+        val target = variantDir(context, VARIANTS.first())
         val loose = legacy.listFiles { f -> f.isFile } ?: return
-        if (loose.isEmpty()) return
-        val large = VARIANTS.first { it.id == "large" }
-        val target = variantDir(context, large)
         for (f in loose) {
             val dest = File(target, f.name)
             if (!dest.exists()) f.renameTo(dest) else f.delete()
+        }
+        // The old per-variant folders: their files are the same model, so fold them in.
+        for (old in listOf("compact", "large")) {
+            val dir = File(legacy, old)
+            val files = dir.listFiles() ?: continue
+            for (f in files) {
+                val dest = File(target, f.name)
+                if (!dest.exists()) f.renameTo(dest) else f.delete()
+            }
+            dir.delete()
         }
     }
 
@@ -139,9 +162,18 @@ object TripoSrModelStore {
     }
 
     fun choose(files: List<RemoteFile>): ModelSet {
-        fun pick(logical: String): RemoteFile =
-            files.firstOrNull { it.path.endsWith(".onnx") && it.path.lowercase().contains(logical) }
+        // Prefer a half-precision export when one exists: same model, roughly half the
+        // download. The upstream exporter can produce `triplane_fp16.onnx` with an
+        // `_fp16.onnx_data` sidecar, and the I/O types stay fp32, so the engine does not
+        // have to change at all.
+        fun pick(logical: String): RemoteFile {
+            val matching = files.filter {
+                it.path.endsWith(".onnx") && it.path.lowercase().contains(logical)
+            }
+            val fp16 = matching.firstOrNull { it.path.lowercase().contains("fp16") }
+            return fp16 ?: matching.firstOrNull()
                 ?: throw IOException("The repository has no $logical .onnx file")
+        }
 
         val tri = pick("triplane")
         val nerf = pick("nerf")
