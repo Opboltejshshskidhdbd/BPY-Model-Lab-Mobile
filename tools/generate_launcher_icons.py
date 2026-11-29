@@ -67,14 +67,24 @@ SS = 4
 
 
 # ----------------------------------------------------------------------
-# Geometry — the mark, in a local space where the B is 30 wide and 60 tall
+# Geometry — the mark, in a local space where the B is 33 wide and 60 tall
+#
+# The letter is built from primitives rather than a font: a stem, and two D-shaped
+# bowls whose right ends are semicircles. The counters are D-shaped too, so the wall
+# has the same thickness all the way round and the letter stays legible at twenty-eight
+# pixels. The lower bowl is a touch larger than the upper one, which is what gives a B
+# its stance.
 # ----------------------------------------------------------------------
-STEM_RIGHT = 12.0       # the stem's right edge
-BOWL_R = 14.0           # both bowls have this radius
-UPPER_CY = 14.0         # the upper bowl's centre
-LOWER_CY = 46.0         # the lower bowl's centre
-COUNTER_R = 6.5         # the counters' radius
-B_WIDTH = 30.0
+STEM_RIGHT = 8.0         # the stem's right edge
+UPPER_ARC_X = 18.0        # where the upper bowl's semicircle is centred
+UPPER_CY = 14.0
+UPPER_BOWL_R = 14.0
+LOWER_ARC_X = 18.0
+LOWER_CY = 45.0
+LOWER_BOWL_R = 15.0
+UPPER_COUNTER_R = 7.0
+LOWER_COUNTER_R = 7.5
+B_WIDTH = 33.0
 B_HEIGHT = 60.0
 
 
@@ -101,30 +111,43 @@ def b_contours():
     """
     The B as three closed contours: the outer silhouette, and the two counters.
 
-    The silhouette is traced as one loop rather than a union, so the rasteriser never
-    has to resolve overlapping shapes:
+    The letter is constructed, not taken from a font, and every part of it is a primitive
+    the app itself draws: a stem, and two D-shaped bowls whose right ends are semicircles.
+    The counters are D-shaped too — a flat side against the stem and a semicircular end —
+    so the wall has the same thickness all the way round.
+
+    The earlier version used half-disc counters, which read as a lopsided D rather than a
+    B. A D-shaped counter with a matching D-shaped bowl is what makes the letter legible
+    at twenty-eight pixels.
+
+    The silhouette is traced as one loop rather than a union, so the rasteriser never has
+    to resolve overlapping shapes:
 
         stem top edge, upper bowl arc, the waist down the stem, lower bowl arc,
         the stem's bottom edge, and back up the stem's left edge.
     """
     outer = []
     outer.append((0.0, 0.0))
-    outer.append((STEM_RIGHT, 0.0))
-    outer += arc(STEM_RIGHT, UPPER_CY, BOWL_R, -90, 90)          # upper bowl, right side
-    outer.append((STEM_RIGHT, UPPER_CY + BOWL_R))                 # waist
-    outer.append((STEM_RIGHT, LOWER_CY - BOWL_R))
-    outer += arc(STEM_RIGHT, LOWER_CY, BOWL_R, -90, 90)           # lower bowl, right side
+    outer.append((UPPER_ARC_X, 0.0))
+    outer += arc(UPPER_ARC_X, UPPER_CY, UPPER_BOWL_R, -90, 90)       # upper bowl, right end
+    outer.append((UPPER_ARC_X, UPPER_CY + UPPER_BOWL_R))
+    outer.append((STEM_RIGHT, UPPER_CY + UPPER_BOWL_R))                # the waist
+    outer.append((STEM_RIGHT, LOWER_CY - LOWER_BOWL_R))
+    outer.append((LOWER_ARC_X, LOWER_CY - LOWER_BOWL_R))
+    outer += arc(LOWER_ARC_X, LOWER_CY, LOWER_BOWL_R, -90, 90)       # lower bowl, right end
     outer.append((0.0, B_HEIGHT))
     outer.append((0.0, 0.0))
 
-    # Counters are half-discs: flat against the stem's right edge, bulging right.
-    upper_counter = [(STEM_RIGHT, UPPER_CY - COUNTER_R)]
-    upper_counter += arc(STEM_RIGHT, UPPER_CY, COUNTER_R, -90, 90)
-    upper_counter.append((STEM_RIGHT, UPPER_CY - COUNTER_R))
+    # Counters: a flat side against the stem, and a semicircular end.
+    upper_counter = [(STEM_RIGHT, UPPER_CY - UPPER_COUNTER_R),
+                     (UPPER_ARC_X, UPPER_CY - UPPER_COUNTER_R)]
+    upper_counter += arc(UPPER_ARC_X, UPPER_CY, UPPER_COUNTER_R, -90, 90)
+    upper_counter.append((STEM_RIGHT, UPPER_CY + UPPER_COUNTER_R))
 
-    lower_counter = [(STEM_RIGHT, LOWER_CY - COUNTER_R)]
-    lower_counter += arc(STEM_RIGHT, LOWER_CY, COUNTER_R, -90, 90)
-    lower_counter.append((STEM_RIGHT, LOWER_CY - COUNTER_R))
+    lower_counter = [(STEM_RIGHT, LOWER_CY - LOWER_COUNTER_R),
+                     (LOWER_ARC_X, LOWER_CY - LOWER_COUNTER_R)]
+    lower_counter += arc(LOWER_ARC_X, LOWER_CY, LOWER_COUNTER_R, -90, 90)
+    lower_counter.append((STEM_RIGHT, LOWER_CY + LOWER_COUNTER_R))
 
     return outer, upper_counter, lower_counter
 

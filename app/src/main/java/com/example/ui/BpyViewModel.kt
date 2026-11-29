@@ -288,17 +288,28 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
      * Without this the app opened on an empty viewport even though the model was still on
      * disk, which read as "the model failed to load" and sent the user tapping Run over and
      * over. The model is a file, so restoring it is cheap.
+     *
+     * It waits a moment first. Reading and parsing a heavy model at launch made the app
+     * slow to open, which was the worst thing about the whole flow: the user wants to see
+     * the app, and the model can arrive a second later.
      */
     private fun restoreLastModel() {
-        val dir = File(getApplication<Application>().cacheDir, "viewer")
-        val file = File(dir, "model.glb")
-        if (!file.exists() || file.length() == 0L) return
-        try {
-            _renderedResult.value = ExecutionResult(
-                success = true,
-                glbFilePath = file.absolutePath
-            )
-        } catch (_: Throwable) {
+        viewModelScope.launch {
+            // Let the first frame paint before the model is read.
+            delay(700)
+            val dir = File(getApplication<Application>().cacheDir, "viewer")
+            // Each run writes its own file, so the last model is the newest one.
+            val file = dir.listFiles { f -> f.name.startsWith("model_") && f.name.endsWith(".glb") }
+                ?.maxByOrNull { it.lastModified() }
+                ?: return@launch
+            if (file.length() == 0L) return@launch
+            try {
+                _renderedResult.value = ExecutionResult(
+                    success = true,
+                    glbFilePath = file.absolutePath
+                )
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -597,8 +608,15 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
             val payload = if (b64.startsWith("data:")) b64.substringAfter(',') else b64
             val bytes = android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
             val dir = File(getApplication<Application>().cacheDir, "viewer").apply { mkdirs() }
-            val file = File(dir, "model.glb")
+            // Each run gets its own file. A shared name meant the viewer could not tell one
+            // model from the next, and the second run left the old model on screen.
+            val file = File(dir, "model_${System.currentTimeMillis()}.glb")
             file.writeBytes(bytes)
+            // Keep only the newest few; the rest are dead weight.
+            dir.listFiles { f -> f.name.startsWith("model_") && f.name.endsWith(".glb") }
+                ?.sortedByDescending { it.lastModified() }
+                ?.drop(3)
+                ?.forEach { it.delete() }
             file.absolutePath
         } catch (_: Throwable) {
             null
@@ -1148,7 +1166,10 @@ print("Importing ${_currentTitle.value} generated via BPy Model Lab...")
     }
 
     fun shareModelFile(context: Context, format: String) {
-        val result = _executionResult.value ?: return
+        // The model on screen is the one the user wants to export. After a restart that is
+        // the restored model, which is not in the last run's result — exporting the run
+        // result instead left the restored model with no way out.
+        val result = _renderedResult.value ?: _executionResult.value ?: return
         try {
             val cacheDir = context.cacheDir
             val filename = "bpy_model_${System.currentTimeMillis()}"

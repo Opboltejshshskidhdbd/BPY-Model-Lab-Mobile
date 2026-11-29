@@ -2,6 +2,7 @@ package com.example.ui.viewer
 
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -18,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
+import java.io.File
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -149,8 +151,19 @@ class WebViewHolder {
     private var lastPreset: String? = null
 
     fun loadModel(meshJson: String?, glbBase64: String?, glbUrl: String? = null) {
+        // The key has to describe the MODEL, not the place it lives. Every run writes to the
+        // same file, so keying on the path meant the second run looked identical to the
+        // first and was skipped — the viewport kept showing the old model, and only a
+        // restart brought the new one up.
         val currentKey = meshJson?.hashCode()?.toString()
-            ?: glbUrl?.hashCode()?.toString()
+            ?: glbUrl?.let { url ->
+                // The file's size and the moment it was written say which model it is.
+                val file = runCatching {
+                    File(Uri.parse(url).path ?: return@let null)
+                }.getOrNull()
+                if (file != null) "${file.absolutePath}:${file.length()}:${file.lastModified()}"
+                else url
+            }
             ?: glbBase64?.hashCode()?.toString()
         if (currentKey == lastKey && lastKey != null) return
         lastKey = currentKey

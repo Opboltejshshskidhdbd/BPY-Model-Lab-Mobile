@@ -96,6 +96,16 @@ private val PYTHON_BUILTINS = setOf(
     "Vector", "Euler", "Quaternion", "Matrix", "random"
 )
 
+/**
+ * The same words, bucketed by their first letter.
+ *
+ * Looking a word up by its first letter turns the comparison from thirty-five checks
+ * into one or two, and lets the highlighter match in place without cutting a substring
+ * out of the script for every identifier it meets.
+ */
+private val KEYWORDS_BY_FIRST = PYTHON_KEYWORDS.groupBy { it[0] }.mapValues { it.value.toTypedArray() }
+private val BUILTINS_BY_FIRST = PYTHON_BUILTINS.groupBy { it[0] }.mapValues { it.value.toTypedArray() }
+
 private val KEYWORD_STYLE = SpanStyle(color = BlenderOrange, fontWeight = FontWeight.Medium)
 private val BUILTIN_STYLE = SpanStyle(color = ElectricIndigo)
 private val STRING_STYLE = SpanStyle(color = SignalCyan)
@@ -184,11 +194,13 @@ private fun highlightPython(code: String): AnnotatedString {
         if (c.isLetter() || c == '_') {
             var end = index
             while (end < length && (code[end].isLetterOrDigit() || code[end] == '_')) end++
-            val word = code.substring(index, end)
+            // The word is matched in place rather than cut out of the string. A long script
+            // holds thousands of identifiers, and allocating a substring for every one of
+            // them on every keystroke was most of the cost of typing.
             val style = when {
-                word in PYTHON_KEYWORDS -> KEYWORD_STYLE
+                matchesKeyword(code, index, end, KEYWORDS_BY_FIRST) -> KEYWORD_STYLE
                 // dotted access (bpy.data.meshes) or a call site reads as a builtin
-                word in PYTHON_BUILTINS -> BUILTIN_STYLE
+                matchesKeyword(code, index, end, BUILTINS_BY_FIRST) -> BUILTIN_STYLE
                 else -> null
             }
             if (style != null) builder.addStyle(style, index, end)
@@ -199,6 +211,59 @@ private fun highlightPython(code: String): AnnotatedString {
         index++
     }
     return builder.toAnnotatedString()
+}
+
+/**
+ * The character offsets of every newline in [code].
+ *
+ * Cached against the code, so the gutter can ask "which logical line is this visual
+ * line?" without walking the script again on every frame.
+ */
+private fun newlinePositionsOf(code: String): IntArray {
+    val out = ArrayList<Int>()
+    code.forEachIndexed { index, ch -> if (ch == '\n') out.add(index) }
+    return out.toIntArray()
+}
+
+/**
+ * The logical line number for a character offset: the number of newlines before it,
+ * plus one.
+ *
+ * A binary search, because a long script has thousands of newlines and the gutter asks
+ * this once per visible line.
+ */
+private fun logicalLineAt(offset: Int, newlines: IntArray): Int {
+    var lo = 0
+    var hi = newlines.size
+    while (lo < hi) {
+        val mid = (lo + hi) / 2
+        if (newlines[mid] < offset) lo = mid + 1 else hi = mid
+    }
+    return lo + 1
+}
+
+/**
+ * Whether the word between [start] and [end] is one of [words].
+ *
+ * The word is compared in place. Cutting it out of the source string first would
+ * allocate once per identifier, and a long script has thousands of them.
+ *
+ * The candidates are bucketed by their first letter, so an ordinary name is compared
+ * against one or two words rather than against all thirty-five.
+ */
+private fun matchesKeyword(
+    code: String,
+    start: Int,
+    end: Int,
+    words: Map<Char, Array<String>>
+): Boolean {
+    val len = end - start
+    if (len == 0) return false
+    val candidates = words[code[start]] ?: return false
+    for (word in candidates) {
+        if (word.length == len && code.regionMatches(start, word, 0, len)) return true
+    }
+    return false
 }
 
 // The editor's snippet lists are fixed data, not state. They used to be rebuilt on
@@ -316,9 +381,13 @@ fun BpyModelLabScreen(
                         ) {
                             // The Atelier B: the same mark as the launcher icon, on a tile of
                             // the room so the extrusion still reads against the top bar.
+                            // The tint is left unset, because Icon paints a vector in the
+                            // local content colour by default — which turned the whole
+                            // four-colour mark into one white blob.
                             Icon(
                                 painter = painterResource(id = R.drawable.ic_app_mark),
                                 contentDescription = "BPy Model Lab",
+                                tint = Color.Unspecified,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -1213,25 +1282,24 @@ fun ScriptEditorSection(
             // a single scroll container is the only way to keep them together: the text
             // field's own scroll is internal and cannot be handed to another layout.
             //
+            // The gutter is driven by the field's OWN measured layout rather than by a
+            // guess about how wide the code ought to be. An earlier version estimated the
+            // width from the longest line and corrected itself when a line wrapped, but
+            // every correction resized the field, which threw the caret and the keyboard
+            // out and made typing break. Worse, a single wrapped line became an extra
+            // visual line, which pushed the code ahead of the numbers: on a 406-line
+            // script four wrapped lines put the last line four numbers out of step.
+            //
+            // Reading the layout instead means the numbers are correct by construction.
             // The field is given the full height of its content, so it never scrolls
             // internally, and the code is given the width of its longest line, so it
-            // never wraps. One logical line is then one visual line, and the numbers
-            // line up with the code exactly.
+            // never wraps. One logical line is then one visual line.
             val scrollState = rememberScrollState()
             val hScrollState = rememberScrollState()
             val density = LocalDensity.current
             val lineHeightPx = with(density) { 18.sp.toPx() }
-            // The code is given the width of its longest line, so it never wraps and one
-            // logical line stays one visual line — that is what keeps the numbers aligned
-            // with the code. Roboto Mono advances 0.6 em per character; the small margin
-            // covers the rounding.
-            // The width factor starts at Roboto Mono's real advance (0.6 em) plus a margin,
-            // and corrects itself: if any line still wraps, the factor grows until none do.
-            // A single wrapped line adds a visual line, which pushes the code ahead of the
-            // numbers — on a 406-line script four wrapped lines put the last line four
-            // numbers out of step.
-            var widthFactor by remember { mutableStateOf(0.62f) }
-            val charWidth = with(density) { (12.sp.toPx() * widthFactor).toDp() }
+            // Roboto Mono advances 0.6 em per character; the margin covers the rounding.
+            val charWidth = with(density) { (12.sp.toPx() * 0.66f).toDp() }
             // The longest LINE, not the longest character. String is a CharSequence, so
             // maxOfOrNull over it walks characters and Char has no length at all.
             // This walks the characters once, counting as it goes: no list of lines is
@@ -1252,7 +1320,20 @@ fun ScriptEditorSection(
             }
             // Dp.times(Int) exists; Int.times(Dp) does not. The order matters.
             val contentWidth = (charWidth * longestLine + 24.dp).coerceAtLeast(280.dp)
-            val contentHeight = with(density) { (lineHeightPx * lineCount + 4f).toDp() }
+
+            // The height the field actually needs, learned from its own layout. Until the
+            // field has measured itself this is an estimate from the line count.
+            var contentHeight by remember { mutableStateOf(with(density) { (lineHeightPx * lineCount + 4f).toDp() }) }
+
+            // ---- the gutter is driven by the field's own measured layout -------
+            // The numbers are no longer guessed from the line count. They are read from
+            // the layout the text field actually produced, so a wrapped line, a trailing
+            // newline, or a font that is wider than expected can never put the numbers
+            // out of step with the code.
+            //
+            // `lineOffsets` holds the character offset where each visual line begins.
+            var lineOffsets by remember { mutableStateOf<IntArray?>(null) }
+            val newlinePositions = remember(code) { newlinePositionsOf(code) }
 
             Column(
                 modifier = Modifier
@@ -1266,16 +1347,24 @@ fun ScriptEditorSection(
                             .padding(end = 6.dp),
                         horizontalAlignment = Alignment.End
                     ) {
-                        // Every line gets a number. The old cap at 120 meant a long script
-                        // simply had no numbers past that point.
-                        for (i in 1..lineCount) {
-                            Text(
-                                "$i",
-                                color = EditorLineNumber,
-                                fontSize = 12.sp,
-                                fontFamily = RobotoMonoFontFamily,
-                                lineHeight = 18.sp
-                            )
+                        // One number per VISUAL line, because that is what the field
+                        // shows. A logical line that wraps across two visual lines gets
+                        // its number on the first and a blank on the continuation, which
+                        // is what every code editor does.
+                        val offsets = lineOffsets
+                        if (offsets != null) {
+                            var previousLogical = 0
+                            for (v in offsets.indices) {
+                                val logical = logicalLineAt(offsets[v], newlinePositions)
+                                Text(
+                                    if (logical == previousLogical) "" else "$logical",
+                                    color = EditorLineNumber,
+                                    fontSize = 12.sp,
+                                    fontFamily = RobotoMonoFontFamily,
+                                    lineHeight = 18.sp
+                                )
+                                previousLogical = logical
+                            }
                         }
                     }
 
@@ -1346,18 +1435,36 @@ fun ScriptEditorSection(
                                 // logical line is one visual line, which is what keeps the
                                 // numbers aligned with the code.
                                 .width(contentWidth)
-                                // The full height of the content, so the field never scrolls
-                                // internally and the shared scroll drives both.
+                                // The height the field measured for itself. Giving the field
+                                // exactly the height of its text is what stops it scrolling
+                                // inside itself, which is what put the gutter and the code
+                                // out of step.
                                 .height(contentHeight)
                                 .padding(start = 8.dp)
                                 .testTag("code_editor_input"),
                             onTextLayout = { layout ->
-                                // lineCount is the number of VISUAL lines. If it is larger
-                                // than the number of logical lines, something wrapped, and
-                                // the code would drift out of step with the gutter.
-                                val visualLines = layout.lineCount
-                                if (visualLines > lineCount && widthFactor < 1.4f) {
-                                    widthFactor = (widthFactor + 0.04f).coerceAtMost(1.4f)
+                                // The field reports what it actually laid out. The gutter
+                                // reads its line offsets from here, and the field takes the
+                                // measured height, so the two can never disagree and the
+                                // field never scrolls inside itself.
+                                //
+                                // The values are only stored when they actually changed.
+                                // Storing them on every layout would recompose the editor,
+                                // which would lay the field out again, and the loop would
+                                // never settle.
+                                val offsets = IntArray(layout.lineCount)
+                                for (v in 0 until layout.lineCount) {
+                                    offsets[v] = layout.getOffsetForLine(v)
+                                }
+                                val current = lineOffsets
+                                if (current == null || current.size != offsets.size ||
+                                    !current.contentEquals(offsets)
+                                ) {
+                                    lineOffsets = offsets
+                                }
+                                val measured = with(density) { layout.size.height.toDp() }
+                                if (measured > 0.dp && measured != contentHeight) {
+                                    contentHeight = measured
                                 }
                             }
                         )
