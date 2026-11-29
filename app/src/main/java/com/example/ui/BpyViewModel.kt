@@ -55,6 +55,15 @@ private const val EDIT_COALESCE_MS = 800L
 /** How many undo entries the editor keeps. */
 private const val MAX_HISTORY = 200
 
+/**
+ * A script that ran in under this long may be re-run automatically when the app opens.
+ * Anything slower waits for the user.
+ *
+ * This lives at the top of the file because the ViewModel's `init` block reads it, and a
+ * property declared further down the class has not been initialised yet when `init` runs.
+ */
+private const val AUTO_RUN_SAFE_MS = 20_000L
+
 /** Longest script title accepted when saving. Shared with the save field so the cap holds at both ends. */
 const val MAX_TITLE_LEN = 120
 
@@ -297,8 +306,6 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
      * A script that ran in under this long may be re-run automatically when the app opens.
      * Anything slower waits for the user.
      */
-    private val AUTO_RUN_SAFE_MS = 20_000L
-
     private fun editorPrefs() =
         getApplication<Application>().getSharedPreferences("bpy_editor", Context.MODE_PRIVATE)
 
@@ -561,21 +568,21 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         // bridge. For a heavy model that string was tens of megabytes, built and copied on
         // the UI thread, and the app stopped responding while it made its way to the
         // renderer. A file moves the same bytes without ever becoming a string.
-        val result = result.withGlbFile(writeGlbToFile(result.glbBase64))
-        _executionResult.value = result
+        val finished = result.withGlbFile(writeGlbToFile(result.glbBase64))
+        _executionResult.value = finished
         _runSequence.value = _runSequence.value + 1
         // The viewport keeps the last good model: only a successful, renderable run replaces it.
-        if (result.success && (result.glbBase64 != null || result.meshJson != null)) {
-            _renderedResult.value = result
+        if (finished.success && (finished.glbBase64 != null || finished.meshJson != null)) {
+            _renderedResult.value = finished
             _runNotice.value = null
         } else {
-            _runNotice.value = if (result.success) {
+            _runNotice.value = if (finished.success) {
                 "The script ran but produced no visible geometry. The viewport still shows the last successful model."
             } else {
-                "Run failed — ${userFacingError(result.errorMessage ?: "unknown error")} The viewport still shows the last successful model."
+                "Run failed — ${userFacingError(finished.errorMessage ?: "unknown error")} The viewport still shows the last successful model."
             }
         }
-        return result
+        return finished
     }
 
     /**

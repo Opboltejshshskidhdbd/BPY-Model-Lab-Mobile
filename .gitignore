@@ -25,3 +25,7 @@ engine-bundle.zip
 # Claude chat exports (personal data; the raw JSON also held a now-revoked token)
 First Chat/
 Second Chat/
+
+# Python cache from the icon generator
+__pycache__/
+*.pyc

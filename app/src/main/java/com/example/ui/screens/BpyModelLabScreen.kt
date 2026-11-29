@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -631,6 +632,7 @@ fun BpyModelLabScreen(
                     ScriptEditorSection(
                         codeFlow = viewModel.currentCode,
                         onCodeChange = { viewModel.updateCode(it) },
+                        onOpenFile = { openScriptFile.launch(arrayOf("text/*", "application/x-python", "*/*")) },
                         onInsertSnippet = { viewModel.insertSnippet(it) },
                         canUndo = canUndo,
                         canRedo = canRedo,
@@ -700,6 +702,22 @@ fun BpyModelLabScreen(
         )
     }
 
+    if (showApiSettings) {
+        // A full-screen destination, not a bottom sheet. It used to be a sheet opened from
+        // inside the assistant sheet, and two stacked bottom sheets with the keyboard open
+        // is a broken combination: closing the keyboard took the whole screen down.
+        //
+        // It lives here, at the screen level, rather than inside the assistant sheet: the
+        // sheet may already be closed by the time this appears, and a destination that
+        // depends on its opener still being open is not a destination.
+        BackHandler(enabled = true) { viewModel.closeApiSettings() }
+        ApiKeyConfigurationScreen(
+            viewModel = viewModel,
+            startProvider = currentProvider,
+            onDismiss = { viewModel.closeApiSettings() }
+        )
+    }
+
     if (showAiSheet) {
         AiAssistantSheet(
             viewModel = viewModel,
@@ -743,7 +761,6 @@ fun BpyModelLabScreen(
     }
 }
 
-@Composable
 /** One line of the machine's own log. */
 @Composable
 private fun LogLine(log: String) {
@@ -2063,18 +2080,6 @@ fun AiAssistantSheet(
                 }
             }
         }
-    }
-
-    if (showApiSettings) {
-        // A full-screen destination, not a bottom sheet. It used to be a sheet opened from
-        // inside the assistant sheet, and two stacked bottom sheets with the keyboard open
-        // is a broken combination: closing the keyboard took the whole screen down.
-        BackHandler(enabled = true) { viewModel.closeApiSettings() }
-        ApiKeyConfigurationScreen(
-            viewModel = viewModel,
-            startProvider = currentProvider,
-            onDismiss = { viewModel.closeApiSettings() }
-        )
     }
 }
 
