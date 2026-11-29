@@ -635,7 +635,10 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
                 // Remember how long this took, so the app knows next launch whether the
                 // script is safe to run again without the user asking. A cancelled run
                 // never reaches this line, so it cannot undo the cancel that was recorded.
-                recordRunOutcome(result.executionTimeMs, cancelled = false)
+                recordRunOutcome(
+                    _executionResult.value?.executionTimeMs ?: 0L,
+                    cancelled = false
+                )
             }
         }
     }

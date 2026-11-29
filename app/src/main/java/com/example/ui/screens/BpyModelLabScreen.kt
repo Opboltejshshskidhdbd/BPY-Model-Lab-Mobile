@@ -255,6 +255,9 @@ fun BpyModelLabScreen(
     val viewMode by viewModel.viewMode.collectAsState()
     val isExecuting by viewModel.isExecuting.collectAsState()
     val executionResult by viewModel.executionResult.collectAsState()
+    // The provider the settings screen opens on. The API settings live at the screen level,
+    // so the provider they start from has to be readable there too.
+    val currentProvider by viewModel.currentAiProvider.collectAsState()
     val renderedResult by viewModel.renderedResult.collectAsState()
     val runNotice by viewModel.runNotice.collectAsState()
     val runSequence by viewModel.runSequence.collectAsState()
@@ -833,6 +836,7 @@ private fun formatDuration(ms: Long): String = when {
     else -> String.format(java.util.Locale.US, "%dm %02ds", ms / 60_000, (ms % 60_000) / 1000)
 }
 
+@Composable
 fun ViewportControlsOverlay(
     isWireframe: Boolean,
     autoRotate: Boolean,
