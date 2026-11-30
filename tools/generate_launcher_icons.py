@@ -24,10 +24,22 @@ It writes:
 
 The mark — "The Atelier B"
 --------------------------
-A bold geometric B in solid Blender Ember, standing inside a hairline isometric cube.
-The letter is the tool; the cage is the scene the tool works in. One solid, one
-hairline, one ground. The B's counters are negative space: the ground shows through
-them, and so does the cage behind.
+A bold geometric B in solid Blender Ember, extruded toward the lower right. The front
+face is the one acting colour; the solid behind it is Panel Charcoal; a Hairline Umber
+separates them. Depth here is a lightness step, exactly as it is everywhere else in the
+app — never a shadow, never a gradient. The mark stands on Obsidian Ground.
+
+The letter is constructed, not taken from a font. It is a stem and two D-shaped bowls
+whose right ends are semicircles, with D-shaped counters to match, so the wall has the
+same thickness all the way round and the letter stays legible at twenty-eight pixels.
+The lower bowl is a touch larger than the upper one, which is what gives a B its stance.
+
+The counters are cut out of the solid behind the letter, so they read as recesses rather
+than as holes: the charcoal shows through them, not the ground.
+
+A hairline isometric cube and a ground grid were tried around the letter and rejected —
+their lines crossed it and muddied it. The geometry for both is still here, unused, so
+the experiment is recorded rather than lost.
 
 The geometry is constructed, not taken from a font: a stem and two semicircular bowls of
 equal radius with a flat waist, and half-disc counters at the same centres. That keeps

@@ -16,16 +16,19 @@ A mobile 3D maker who has a photo of a physical object — a prop they want as a
 mesh — and no desktop. Job: get from a photo to a GLB.
 Action: choose a photo, confirm the model and quality, generate, then export.
 Proof: the mesh itself, plus the run facts that show the machine did the work.
-Constraints: the model runs locally (1.6–3.4 GB download), the phone may not be
-able to run the big export, and the photo never leaves the device.
+Constraints: one TripoSR model runs locally — about 3.35 GB of fp32 ONNX,
+downloaded once, with a fp16 export preferred automatically if the repository
+ever gains one — the phone may not be able to run the big export, and the photo
+never leaves the device.
 
 **Chosen direction and memorable moment**
 **The Darkroom.** The photograph is the subject: it occupies the largest plane
 on the screen, treated as a plate in a darkroom. Everything else — model,
 quality, run facts — is a caption rail beneath it. Choosing a photo replaces the
 plate in place; it does not open a picker in a different place.
-Memorable moment: the plate filling with the photo, then the caption rail
-quietly recording what the machine did with it.
+Memorable moment: the plate filling with the photo — the photograph fades up on
+the arrival curve, a short rise under it — then the caption rail quietly
+recording what the machine did with it.
 
 **Direction contract**
 
@@ -48,11 +51,17 @@ reads afterwards what the machine actually produced — triangle count, elapsed
 time, which export ran.
 
 FIRST VIEWPORT: The plate fills the upper two thirds, full width, its caption
-rail directly beneath it with model, fit and quality on one line each. The
-primary action — "Choose a photo" before a photo exists, "Generate model"
-after — sits at the bottom of the screen as a filled Ember button, in the thumb
-zone. The top bar carries a back arrow, the title "PHOTO → 3D", and one action
-that opens the model manager.
+rail directly beneath it with model, quality and fit on one line each, plus the
+last development when there has been one. The plate's empty state says what it
+is ("PLATE EMPTY") and gives the next action. The quality row offers Fast,
+Balanced, High and Max, and marks the recommended one "Suggested for this
+phone." in Signal Green. The primary action — "Choose a photo" before a photo
+exists, "Generate model" after ("Download a model first" when nothing is
+installed, "A photo is developing" while the machine works) — sits at the bottom
+of the screen as a filled Ember button, in the thumb zone. The top bar carries a
+back arrow, the title "PHOTO → 3D" with a BETA badge in the engine badge's own
+language (Signal Cyan, 20% tint, 1dp border, 10sp bold mono), the line "Runs
+entirely on this phone", and one action that opens the model manager.
 
 FORM: Code-led. The inherited component vocabulary does the work: a bordered
 recessed plate, a caption rail of mono readouts, a top bar, and one filled

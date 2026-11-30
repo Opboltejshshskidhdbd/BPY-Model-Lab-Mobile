@@ -28,7 +28,13 @@
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
-            android:theme="@style/Theme.MyApplication">
+            android:theme="@style/Theme.MyApplication"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density|fontScale">
+            <!-- The viewport is a WebView holding a live GL scene. Letting the activity be
+                 recreated on rotation tore the renderer down and left the viewport blank,
+                 because the new WebView was told the model had already been sent. Handling
+                 the configuration change here keeps the scene, the editor and the split
+                 exactly where they were, and the app redraws itself around the new shape. -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 

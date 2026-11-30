@@ -38,9 +38,13 @@ fun Model3DViewer(
     showReferenceDummy: Boolean = false,
     cameraPreset: String = "iso",
     modifier: Modifier = Modifier,
+    holder: WebViewHolder? = null,
     onModelLoaded: ((vertices: Int, faces: Int) -> Unit)? = null
 ) {
-    val webViewHolder = remember { WebViewHolder() }
+    // The holder lives above the composable when the caller can hold it, so a rotation
+    // does not tear down the renderer and re-parse the model.
+    val localHolder = remember { WebViewHolder() }
+    val webViewHolder = holder ?: localHolder
 
     // The viewport is the app's output. A screen-reader user needs to know what is on it and
     // how big it is, so the description is built from the geometry the viewer reports back
@@ -48,16 +52,23 @@ fun Model3DViewer(
     var stats by remember { mutableStateOf(0 to 0) }
     var loaded by remember { mutableStateOf(false) }
 
+    // The description is built a piece at a time. Concatenating `+ if(...) else ""` chains
+    // parsed in a way that dropped "Rotating." whenever wireframe was on: the trailing
+    // condition belonged to the else branch of the first one.
     val viewerDescription = when {
         !loaded -> "3D viewport. No model loaded yet."
-        stats.first > 0 ->
-            "3D viewport. Model with ${stats.first} vertices and ${stats.second} faces." +
-                if (isWireframe) " Wireframe view." else "" +
-                    if (autoRotate) " Rotating." else ""
+        stats.first > 0 -> buildString {
+            append("3D viewport. Model with ${stats.first} vertices and ${stats.second} faces.")
+            if (isWireframe) append(" Wireframe view.")
+            if (autoRotate) append(" Rotating.")
+        }
         else -> "3D viewport. Model loaded."
     }
 
-    Box(modifier = modifier.background(Color(0xFF0B1019))) {
+    // The viewport sits on the room's own ground, not on a cool navy. A blue-grey here
+    // broke the one rule the whole app is built around: everything is warm except the
+    // signals, which only report machine state.
+    Box(modifier = modifier.background(EditorBackground)) {
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
@@ -112,7 +123,9 @@ fun Model3DViewer(
                     }
 
                     loadUrl("file:///android_asset/viewer.html")
-                    webViewHolder.webView = this
+                    // The holder may be older than this WebView. Forgetting what was sent
+                    // means this one hears the model and every toggle it needs.
+                    webViewHolder.attach(this)
                 }
             },
             update = {
@@ -130,12 +143,27 @@ fun Model3DViewer(
 
     DisposableEffect(Unit) {
         onDispose {
-            webViewHolder.webView?.destroy()
-            webViewHolder.webView = null
+            // A WebView the holder owns outlives this composition: the activity may be
+            // recreated and the holder will hand the same renderer to the new one.
+            // Destroying it here left the new WebView with a holder that still believed
+            // the model had already been sent, so the viewport came back blank.
+            //
+            // A WebView this composition created for itself is destroyed with it.
+            if (holder == null) {
+                webViewHolder.webView?.destroy()
+                webViewHolder.webView = null
+            }
         }
     }
 }
 
+/**
+ * The viewer's state, held above the composable.
+ *
+ * The WebView used to be created and destroyed with the composition, so rotating the
+ * phone tore down the renderer and re-parsed the model. Holding the holder here keeps the
+ * WebView alive across a configuration change, and the model stays on screen.
+ */
 class WebViewHolder {
     var webView: WebView? = null
     var isReady = false
@@ -150,11 +178,32 @@ class WebViewHolder {
     private var lastRefDummy: Boolean? = null
     private var lastPreset: String? = null
 
+    /**
+     * Forgets what was already sent to the WebView.
+     *
+     * Called when a new WebView is attached. The holder may outlive one: the old one was
+     * destroyed with a composition, and the new one has heard nothing. Without this the
+     * holder's memory said the model and every toggle were already sent, and the viewport
+     * stayed blank until the script was run again.
+     */
+    fun attach(webView: WebView) {
+        if (this.webView !== webView) {
+            lastKey = null
+            lastWireframe = null
+            lastAutoRotate = null
+            lastGrid = null
+            lastRefDummy = null
+            lastPreset = null
+        }
+        this.webView = webView
+        isReady = false
+    }
+
     fun loadModel(meshJson: String?, glbBase64: String?, glbUrl: String? = null) {
-        // The key has to describe the MODEL, not the place it lives. Every run writes to the
-        // same file, so keying on the path meant the second run looked identical to the
-        // first and was skipped — the viewport kept showing the old model, and only a
-        // restart brought the new one up.
+        // The key has to describe the MODEL, not the place it lives. Each run now writes its
+        // own file, but the guard also covers the case where a file is rewritten in place:
+        // keying on the path alone meant the second run looked identical to the first and
+        // was skipped, so the viewport kept the old model until a restart.
         val currentKey = meshJson?.hashCode()?.toString()
             ?: glbUrl?.let { url ->
                 // The file's size and the moment it was written say which model it is.

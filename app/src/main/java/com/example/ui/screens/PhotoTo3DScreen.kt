@@ -41,6 +41,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import com.example.ui.theme.AtelierMotion
 import androidx.compose.runtime.collectAsState
@@ -120,13 +121,17 @@ fun PhotoTo3DScreen(viewModel: BpyViewModel, onBack: () -> Unit) {
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    "PHOTO → 3D",
-                    color = TextPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = SpaceGroteskFontFamily
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "PHOTO → 3D",
+                        color = TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = SpaceGroteskFontFamily
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    BetaBadge()
+                }
                 Text(
                     "Runs entirely on this phone",
                     color = TextMuted,
@@ -258,8 +263,11 @@ fun PhotoTo3DScreen(viewModel: BpyViewModel, onBack: () -> Unit) {
                     colors = ButtonDefaults.buttonColors(containerColor = BlenderOrange)
                 ) {
                     Text(
-                        if (!anyInstalled) "Download a model first"
-                        else "Generate model",
+                        when {
+                            !anyInstalled -> "Download a model first"
+                            isExecuting -> "Machine is busy"
+                            else -> "Generate model"
+                        },
                         color = InkOnPigment,
                         fontWeight = FontWeight.Bold
                     )
@@ -284,6 +292,17 @@ fun PhotoTo3DScreen(viewModel: BpyViewModel, onBack: () -> Unit) {
                 ) {
                     Text("Open the model manager", color = TextSecondary)
                 }
+            }
+            if (photoUri != null && isExecuting) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "The machine is already working on this phone. One job at a time — " +
+                        "its result will be waiting in the viewport.",
+                    color = SignalCyan,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    fontFamily = RobotoMonoFontFamily
+                )
             }
 
             Spacer(Modifier.height(14.dp))
@@ -322,6 +341,15 @@ private fun Plate(
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (photoUri == null) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        "PLATE EMPTY",
+                        color = TextMuted,
+                        fontSize = 10.sp,
+                        fontFamily = RobotoMonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
+                    )
+                    Spacer(Modifier.height(12.dp))
                     Icon(
                         Icons.Outlined.Image,
                         contentDescription = null,
@@ -366,8 +394,12 @@ private fun Plate(
                     AnimatedContent(
                         targetState = loaded,
                         transitionSpec = {
-                            fadeIn(tween(AtelierMotion.ARRIVAL_MS, easing = AtelierMotion.Arrival)) togetherWith
-                                fadeOut(tween(AtelierMotion.EXIT_MS))
+                            (
+                                fadeIn(tween(AtelierMotion.ARRIVAL_MS, easing = AtelierMotion.Arrival)) +
+                                    slideInVertically(
+                                        tween(AtelierMotion.ARRIVAL_MS, easing = AtelierMotion.Arrival)
+                                    ) { it / 24 }
+                                ) togetherWith fadeOut(tween(AtelierMotion.EXIT_MS))
                         },
                         label = "plate"
                     ) { image ->
@@ -448,6 +480,15 @@ private fun CaptionRail(
             if (!lastRun.isNullOrBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
+                    "LAST DEVELOPMENT",
+                    color = SuccessGreen,
+                    fontSize = 10.sp,
+                    fontFamily = RobotoMonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
                     lastRun,
                     color = TextMuted,
                     fontSize = 11.sp,
@@ -488,6 +529,31 @@ private fun CaptionLine(key: String, value: String) {
             fontSize = 12.sp,
             fontFamily = RobotoMonoFontFamily,
             maxLines = 1
+        )
+    }
+}
+
+/**
+ * The beta mark. Image to 3D is labelled beta wherever the app offers it — a brand
+ * commitment, stated in the engine badge's own language: state colour at a 20% tint,
+ * a 1dp border in the same colour, a 10sp bold mono label. Cyan, because it reports
+ * the truth of the machine, the way REAL 5.3 does.
+ */
+@Composable
+private fun BetaBadge() {
+    Surface(
+        shape = RoundedCornerShape(4.dp),
+        color = SignalCyan.copy(alpha = 0.2f),
+        border = BorderStroke(1.dp, SignalCyan)
+    ) {
+        Text(
+            "BETA",
+            color = SignalCyan,
+            fontSize = 10.sp,
+            fontFamily = RobotoMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.sp,
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
         )
     }
 }

@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -20,25 +26,29 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.neural.DeviceProfile
 import com.example.neural.TripoSrEngine
 import com.example.ui.BpyViewModel
+import com.example.ui.theme.AtelierMotion
 import com.example.ui.theme.BlenderOrange
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PanelCharcoal
 import com.example.ui.theme.PanelDeep
 import com.example.ui.theme.HairlineUmber
 import com.example.ui.theme.InkOnPigment
+import com.example.ui.theme.RobotoMonoFontFamily
+import com.example.ui.theme.SignalCyan
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -78,7 +88,17 @@ fun NeuralModelPanel(viewModel: BpyViewModel, onDismiss: () -> Unit) {
                 .padding(bottom = 32.dp)
                 .imePadding()
         ) {
-            Text("On-device Image to 3D", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "On-device Image to 3D",
+                    color = TextPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Spacer(Modifier.width(8.dp))
+                BetaBadge()
+            }
             Text(
                 "Choose the model that fits your phone. Nothing is downloaded until you tap Download.",
                 color = TextSecondary, fontSize = 13.sp
@@ -99,7 +119,9 @@ fun NeuralModelPanel(viewModel: BpyViewModel, onDismiss: () -> Unit) {
                         Text(
                             "RAM ${d.totalRamMb} MB (free now ${d.availRamMb} MB), storage free ${d.freeStorageMb} MB, " +
                                 "${d.cores} cores, ${d.abi}, Android API ${d.sdk}",
-                            color = TextSecondary, fontSize = 12.sp
+                            color = TextSecondary, fontSize = 11.sp,
+                            fontFamily = RobotoMonoFontFamily,
+                            lineHeight = 16.sp
                         )
                         Text(
                             "Ratings below are estimates from RAM and storage, not guarantees.",
@@ -207,12 +229,39 @@ fun NeuralModelPanel(viewModel: BpyViewModel, onDismiss: () -> Unit) {
                                 }
                             }
                         }
+                        // The machine's live report sits where the finger just acted: inside
+                        // the card, next to Pause, not at the bottom of the sheet.
+                        if (ui.busy && ui.downloadingId == row.variant.id && ui.status.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                ui.status,
+                                color = SignalCyan,
+                                fontSize = 11.sp,
+                                fontFamily = RobotoMonoFontFamily,
+                                lineHeight = 16.sp
+                            )
+                        }
                     }
                 }
             }
-            if (ui.status.isNotBlank()) {
+            if (ui.status.isNotBlank() && ui.downloadingId == null) {
                 Spacer(Modifier.height(8.dp))
-                Text(ui.status, color = TextSecondary, fontSize = 12.sp)
+                AnimatedContent(
+                    targetState = ui.status,
+                    transitionSpec = {
+                        fadeIn(tween(AtelierMotion.FEEDBACK_MS, easing = AtelierMotion.Standard)) togetherWith
+                            fadeOut(tween(AtelierMotion.EXIT_MS))
+                    },
+                    label = "neuralStatus"
+                ) { line ->
+                    Text(
+                        line,
+                        color = SignalCyan,
+                        fontSize = 11.sp,
+                        fontFamily = RobotoMonoFontFamily,
+                        lineHeight = 16.sp
+                    )
+                }
             }
             Spacer(Modifier.height(14.dp))
 
@@ -222,8 +271,20 @@ fun NeuralModelPanel(viewModel: BpyViewModel, onDismiss: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
                 border = BorderStroke(1.dp, HairlineUmber)
             ) { Text("Test my phone (takes a few seconds)", color = TextSecondary) }
-            ui.benchmark?.let { Text(it, color = TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
-            ui.lastRun?.let { Text(it, color = TextMuted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp)) }
+            ui.benchmark?.let {
+                Text(
+                    it, color = TextSecondary, fontSize = 11.sp,
+                    fontFamily = RobotoMonoFontFamily, lineHeight = 16.sp,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+            ui.lastRun?.let {
+                Text(
+                    it, color = TextMuted, fontSize = 11.sp,
+                    fontFamily = RobotoMonoFontFamily, lineHeight = 16.sp,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
             Spacer(Modifier.height(14.dp))
 
             val anyInstalled = ui.variants.any { it.installed }
@@ -268,6 +329,30 @@ fun NeuralModelPanel(viewModel: BpyViewModel, onDismiss: () -> Unit) {
                     border = BorderStroke(1.dp, HairlineUmber)
                 ) { Text("Keep it", color = TextSecondary) }
             }
+        )
+    }
+}
+
+/**
+ * The beta mark, in the engine badge's own language: the state colour at a 20% tint,
+ * a 1dp border in the same colour, a 10sp bold mono label. Image to 3D is labelled
+ * beta wherever the app offers it — a brand commitment, not decoration.
+ */
+@Composable
+private fun BetaBadge() {
+    Surface(
+        shape = RoundedCornerShape(4.dp),
+        color = SignalCyan.copy(alpha = 0.2f),
+        border = BorderStroke(1.dp, SignalCyan)
+    ) {
+        Text(
+            "BETA",
+            color = SignalCyan,
+            fontSize = 10.sp,
+            fontFamily = RobotoMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.sp,
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
         )
     }
 }

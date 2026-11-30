@@ -1,6 +1,12 @@
 package com.example.ui.screens
 
+import android.content.res.Configuration
 import android.net.Uri
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -214,6 +220,18 @@ private fun highlightPython(code: String): AnnotatedString {
 }
 
 /**
+ * What the text field actually laid out.
+ *
+ * The gutter is drawn from this: the line offsets say where each visual line begins, and
+ * the layout gives the exact baseline of each one. The numbers are therefore aligned by
+ * construction rather than by an estimate that can be wrong.
+ */
+private class EditorLayout(
+    val result: androidx.compose.ui.text.TextLayoutResult,
+    val offsets: IntArray
+)
+
+/**
  * The character offsets of every newline in [code].
  *
  * Cached against the code, so the gutter can ask "which logical line is this visual
@@ -265,6 +283,24 @@ private fun matchesKeyword(
     }
     return false
 }
+
+/**
+ * The largest script the editor will open from a file.
+ *
+ * A phone can hold a larger file, but nobody is editing a million characters of Python on
+ * a six-inch screen, and the editor lays the whole script out at once. Refusing early and
+ * saying why is kinder than freezing.
+ */
+private const val MAX_SCRIPT_CHARS = 400_000
+
+/** An API key is a few dozen characters. Anything longer is a paste mistake. */
+private const val MAX_KEY_CHARS = 512
+
+/** A model name is a name. */
+private const val MAX_MODEL_NAME_CHARS = 128
+
+/** A base URL is a URL. */
+private const val MAX_URL_CHARS = 512
 
 // The editor's snippet lists are fixed data, not state. They used to be rebuilt on
 // every recomposition of the editor.
@@ -357,8 +393,20 @@ fun BpyModelLabScreen(
         val text = runCatching {
             context.contentResolver.openInputStream(chosen)?.bufferedReader()?.use { it.readText() }
         }.getOrNull()
-        if (!text.isNullOrBlank()) {
-            viewModel.openScriptFile(text, chosen.lastPathSegment ?: "script.py")
+        when {
+            text == null -> Toast.makeText(
+                context,
+                "That file could not be read. A .py file saved as plain text works best.",
+                Toast.LENGTH_LONG
+            ).show()
+            // An empty file is a legitimate thing to open; a very large one is not a script
+            // anyone is going to edit on a phone.
+            text.length > MAX_SCRIPT_CHARS -> Toast.makeText(
+                context,
+                "That file is ${text.length / 1000} thousand characters — too large to edit on a phone. Open a smaller script.",
+                Toast.LENGTH_LONG
+            ).show()
+            else -> viewModel.openScriptFile(text, chosen.lastPathSegment ?: "script.py")
         }
     }
     val isNativeAvailable = viewModel.isNativeAvailable
@@ -473,7 +521,7 @@ fun BpyModelLabScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Layers,
-                            contentDescription = "Templates Library",
+                            contentDescription = "Templates and library",
                             tint = TextPrimary
                         )
                     }
@@ -485,7 +533,7 @@ fun BpyModelLabScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.FileDownload,
-                            contentDescription = "Export 3D Asset",
+                            contentDescription = "Export 3D Model",
                             tint = TextPrimary
                         )
                     }
@@ -579,6 +627,137 @@ fun BpyModelLabScreen(
                     val effectiveWeight =
                         if (draggingSplit) liveWeight.coerceIn(0.2f, 0.8f) else viewportWeight
 
+                    // Landscape is a different shape, not a shorter one.
+                    //
+                    // The split runs vertically in portrait: the viewport above, the editor
+                    // below. Turning the phone gives a body that is short and wide, so a
+                    // vertical split leaves both halves about a hundred and eighty pixels
+                    // tall — the editor's toolbar alone nearly fills it. In landscape the
+                    // split runs the other way: the viewport on the left, the editor on the
+                    // right, each with the full height of the screen.
+                    //
+                    // The structure is chosen from the window's own shape, not from a guess
+                    // about the device, so a tablet in split-screen gets it too.
+                    val configuration = LocalConfiguration.current
+                    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+                    if (isLandscape) {
+                        // ---- landscape: side by side --------------------------------
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .onSizeChanged { bodyHeightPx = it.height }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .weight(effectiveWeight)
+                                    .border(1.dp, HairlineUmber)
+                            ) {
+                                Model3DViewer(
+                                    meshJson = renderedResult?.meshJson,
+                                    glbBase64 = renderedResult?.glbBase64?.takeIf {
+                                        renderedResult?.glbFilePath == null
+                                    },
+                                    glbUrl = renderedResult?.glbFilePath?.let { "file://$it" },
+                                    isWireframe = isWireframe,
+                                    autoRotate = autoRotate,
+                                    showGrid = showGrid,
+                                    showReferenceDummy = showRefDummy,
+                                    cameraPreset = cameraPreset,
+                                    holder = viewModel.viewerHolder,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                ViewportControlsOverlay(
+                                    isWireframe = isWireframe,
+                                    autoRotate = autoRotate,
+                                    showGrid = showGrid,
+                                    showRefDummy = showRefDummy,
+                                    activePreset = cameraPreset,
+                                    onToggleWireframe = { viewModel.toggleWireframe() },
+                                    onToggleAutoRotate = { viewModel.toggleAutoRotate() },
+                                    onToggleGrid = { viewModel.toggleGrid() },
+                                    onToggleRefDummy = { viewModel.toggleRefDummy() },
+                                    onSelectPreset = { viewModel.setCameraPreset(it) },
+                                    onShowLogs = { viewModel.setShowLogsDrawer(true) },
+                                    result = executionResult,
+                                    runSequence = runSequence,
+                                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
+                                )
+                            }
+
+                            // The divider is vertical now, so it is dragged sideways. The
+                            // strip is 32 dp wide for the same reason the portrait one is
+                            // 32 dp tall: a 48 dp strip would eat the width the user is
+                            // trying to divide.
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .width(32.dp)
+                                    .background(PanelCharcoal)
+                                    .pointerInput(bodyHeightPx) {
+                                        detectDragGestures(
+                                            onDragStart = {
+                                                draggingSplit = true
+                                                dragStartWeight = viewportWeight
+                                                liveWeight = viewportWeight
+                                                dragTotalPx = 0f
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                val bodyWidth = size.width.toFloat()
+                                                if (bodyWidth > 0) {
+                                                    dragTotalPx += dragAmount.x
+                                                    liveWeight = (dragStartWeight +
+                                                        dragTotalPx / bodyWidth).coerceIn(0.2f, 0.8f)
+                                                }
+                                            },
+                                            onDragEnd = {
+                                                draggingSplit = false
+                                                viewModel.setViewportWeight(liveWeight)
+                                            },
+                                            onDragCancel = { draggingSplit = false }
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val gripScale by animateFloatAsState(
+                                    targetValue = if (draggingSplit) 1.35f else 1f,
+                                    animationSpec = tween(AtelierMotion.TOUCH_MS),
+                                    label = "grip landscape"
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(if (draggingSplit) BlenderOrange else HairlineUmber)
+                                        .graphicsLayer {
+                                            scaleX = gripScale
+                                            scaleY = gripScale
+                                        }
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .weight(1f - effectiveWeight)
+                            ) {
+                                ScriptEditorSection(
+                                    codeFlow = viewModel.currentCode,
+                                    onCodeChange = { viewModel.updateCode(it) },
+                                    onOpenFile = { openScriptFile.launch(arrayOf("text/*", "application/x-python", "*/*")) },
+                                    onInsertSnippet = { viewModel.insertSnippet(it) },
+                                    canUndo = canUndo,
+                                    canRedo = canRedo,
+                                    onUndo = { viewModel.undo() },
+                                    onRedo = { viewModel.redo() },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                    } else {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -604,6 +783,9 @@ fun BpyModelLabScreen(
                                 showGrid = showGrid,
                                 showReferenceDummy = showRefDummy,
                                 cameraPreset = cameraPreset,
+                                // The holder is held by the ViewModel, so a rotation keeps the
+                                // renderer and the model instead of starting over.
+                                holder = viewModel.viewerHolder,
                                 modifier = Modifier.fillMaxSize()
                             )
                             ViewportControlsOverlay(
@@ -625,10 +807,15 @@ fun BpyModelLabScreen(
                         }
 
                         // ---- the draggable divider --------------------------------
+                        // The strip is 32 dp tall, not the 48 dp a button would want. A
+                        // divider is a drag handle rather than a button, and a 48 dp strip
+                        // across a 360 dp phone would take an eighth of the screen away
+                        // from the two halves the user is trying to size. The visible grip
+                        // inside it is 3 dp; the strip is what the finger aims at.
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(14.dp)
+                                .height(32.dp)
                                 .background(PanelCharcoal)
                                 .pointerInput(bodyHeightPx) {
                                     detectDragGestures(
@@ -698,6 +885,7 @@ fun BpyModelLabScreen(
                             )
                         }
                     }
+                    }
                 }
 
                 ViewMode.CODE_ONLY -> {
@@ -718,12 +906,19 @@ fun BpyModelLabScreen(
                     Box(modifier = Modifier.fillMaxSize()) {
                         Model3DViewer(
                             meshJson = renderedResult?.meshJson,
-                            glbBase64 = renderedResult?.glbBase64,
+                            // The same file-first path as the split view. Leaving the
+                            // viewer-only mode on the base64 route meant a heavy model
+                            // stalled the app in exactly the mode where it fills the screen.
+                            glbBase64 = renderedResult?.glbBase64?.takeIf {
+                                renderedResult?.glbFilePath == null
+                            },
+                            glbUrl = renderedResult?.glbFilePath?.let { "file://$it" },
                             isWireframe = isWireframe,
                             autoRotate = autoRotate,
                             showGrid = showGrid,
                             showReferenceDummy = showRefDummy,
                             cameraPreset = cameraPreset,
+                            holder = viewModel.viewerHolder,
                             modifier = Modifier.fillMaxSize()
                         )
                         ViewportControlsOverlay(
@@ -739,6 +934,10 @@ fun BpyModelLabScreen(
                             onSelectPreset = { viewModel.setCameraPreset(it) },
                             onShowLogs = { viewModel.setShowLogsDrawer(true) },
                             result = executionResult,
+                            // The arrival badge plays here too. Without the sequence it
+                            // appeared only in the split view, and the one mode where the
+                            // model fills the screen never announced what it brought.
+                            runSequence = runSequence,
                             modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)
                         )
                     }
@@ -863,7 +1062,7 @@ private fun RunArrivalBadge(result: com.example.data.model.ExecutionResult) {
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -877,10 +1076,10 @@ private fun RunArrivalBadge(result: com.example.data.model.ExecutionResult) {
                     val v = result.vertexCount
                     val f = result.faceCount
                     val t = result.executionTimeMs
-                    val body = if (v > 0) "${formatCount(v)} verts · ${formatCount(f)} faces" else "No geometry"
+                    val body = if (v > 0) "${formatCount(v)} verts · ${formatCount(f)} faces" else "No geometry returned"
                     if (t > 0) "$body · ${formatDuration(t)}" else body
                 } else {
-                    "Run failed"
+                    "Run failed — see Logs"
                 },
                 color = TextPrimary,
                 fontSize = 11.sp,
@@ -976,7 +1175,7 @@ fun ViewportControlsOverlay(
                             .clip(RoundedCornerShape(4.dp))
                             .background(if (isSelected) PanelRaised else Color.Transparent)
                             .clickable { onSelectPreset(key) }
-                            .padding(horizontal = 7.dp, vertical = 6.dp)
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
                     )
                 }
             }
@@ -1030,7 +1229,7 @@ fun ViewportControlsOverlay(
                 ) {
                     Icon(Icons.Outlined.Terminal, contentDescription = "Execution logs", modifier = Modifier.size(18.dp))
                 }
-                Spacer(modifier = Modifier.height(3.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     "Logs",
                     color = TextMuted,
@@ -1065,7 +1264,7 @@ private fun ViewportToggle(
         ) {
             Icon(icon, contentDescription = label, modifier = Modifier.size(18.dp))
         }
-        Spacer(modifier = Modifier.height(3.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         Text(
             label,
             color = if (on) BlenderOrange else TextMuted,
@@ -1331,9 +1530,20 @@ fun ScriptEditorSection(
             // newline, or a font that is wider than expected can never put the numbers
             // out of step with the code.
             //
-            // `lineOffsets` holds the character offset where each visual line begins.
-            var lineOffsets by remember { mutableStateOf<IntArray?>(null) }
+            // The gutter is drawn on a canvas rather than built from one text composable
+            // per line. A thousand-line script used to compose a thousand text nodes on
+            // every keystroke, which was most of the cost of typing. One canvas with one
+            // draw call per line is the same picture for a fraction of the work.
+            var editorLayout by remember { mutableStateOf<EditorLayout?>(null) }
             val newlinePositions = remember(code) { newlinePositionsOf(code) }
+            val numberPaint = remember {
+                android.graphics.Paint().apply {
+                    color = EditorLineNumber.toArgb()
+                    textAlign = android.graphics.Paint.Align.RIGHT
+                    typeface = android.graphics.Typeface.MONOSPACE
+                }
+            }
+            val numberSizePx = with(density) { 12.sp.toPx() }
 
             Column(
                 modifier = Modifier
@@ -1341,28 +1551,34 @@ fun ScriptEditorSection(
                     .verticalScroll(scrollState)
             ) {
                 Row {
-                    Column(
+                    // The gutter is one canvas, not a thousand text composables. Each number
+                    // is drawn at the baseline the text field reported for that line, so the
+                    // numbers are aligned by construction and cost one composable instead
+                    // of one per line.
+                    val info = editorLayout
+                    Canvas(
                         modifier = Modifier
                             .width(38.dp)
-                            .padding(end = 6.dp),
-                        horizontalAlignment = Alignment.End
+                            .height(contentHeight)
                     ) {
-                        // One number per VISUAL line, because that is what the field
-                        // shows. A logical line that wraps across two visual lines gets
-                        // its number on the first and a blank on the continuation, which
-                        // is what every code editor does.
-                        val offsets = lineOffsets
-                        if (offsets != null) {
+                        if (info != null) {
+                            numberPaint.textSize = numberSizePx
+                            val right = size.width - 6.dp.toPx()
                             var previousLogical = 0
-                            for (v in offsets.indices) {
-                                val logical = logicalLineAt(offsets[v], newlinePositions)
-                                Text(
-                                    if (logical == previousLogical) "" else "$logical",
-                                    color = EditorLineNumber,
-                                    fontSize = 12.sp,
-                                    fontFamily = RobotoMonoFontFamily,
-                                    lineHeight = 18.sp
-                                )
+                            for (v in info.offsets.indices) {
+                                val logical = logicalLineAt(info.offsets[v], newlinePositions)
+                                if (logical != previousLogical) {
+                                    // The baseline comes from the field's own layout, so the
+                                    // number can never sit above or below its line.
+                                    drawIntoCanvas { canvas ->
+                                        canvas.nativeCanvas.drawText(
+                                            "$logical",
+                                            right,
+                                            info.result.getLineBaseline(v),
+                                            numberPaint
+                                        )
+                                    }
+                                }
                                 previousLogical = logical
                             }
                         }
@@ -1452,15 +1668,15 @@ fun ScriptEditorSection(
                                 // Storing them on every layout would recompose the editor,
                                 // which would lay the field out again, and the loop would
                                 // never settle.
-                                val offsets = IntArray(layout.lineCount)
-                                for (v in 0 until layout.lineCount) {
-                                    offsets[v] = layout.getOffsetForLine(v)
+                                val offsets = IntArray(layout.lineCount) {
+                                    // getLineStart, not getOffsetForLine: the latter does not
+                                    // exist on TextLayoutResult. The start offset of a visual
+                                    // line is exactly where that line begins in the text.
+                                    layout.getLineStart(it)
                                 }
-                                val current = lineOffsets
-                                if (current == null || current.size != offsets.size ||
-                                    !current.contentEquals(offsets)
-                                ) {
-                                    lineOffsets = offsets
+                                val current = editorLayout
+                                if (current == null || !current.offsets.contentEquals(offsets)) {
+                                    editorLayout = EditorLayout(layout, offsets)
                                 }
                                 val measured = with(density) { layout.size.height.toDp() }
                                 if (measured > 0.dp && measured != contentHeight) {
@@ -1653,7 +1869,7 @@ private fun GalleryTemplateCard(template: BpyTemplate, onClick: () -> Unit) {
                     template.title,
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
+                    fontSize = 15.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
@@ -1694,7 +1910,7 @@ fun ScriptLibrarySheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(20.dp)
+                .padding(16.dp)
                 // The sheet already handles the navigation bar; the keyboard covers it while
                 // it is open, so counting both would double the inset.
                 .imePadding()
@@ -1715,7 +1931,7 @@ fun ScriptLibrarySheet(
                 Text("Turn a photo into a 3D model", color = TextSecondary)
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             TabRow(
                 selectedTabIndex = selectedTab,
@@ -1726,7 +1942,7 @@ fun ScriptLibrarySheet(
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Saved (${savedScripts.size})") })
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Roblox preparation is hidden for now. The feature is complete and still in the
             // code — it is simply not offered yet, because the studio side of the project
@@ -1819,7 +2035,7 @@ fun ScriptLibrarySheet(
                     OutlinedTextField(
                         value = saveName,
                         onValueChange = { if (it.length <= MAX_TITLE_LEN) saveName = it },
-                        placeholder = { Text("Save current as...", fontSize = 12.sp) },
+                        placeholder = { Text("Name this script", fontSize = 12.sp) },
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -1842,7 +2058,7 @@ fun ScriptLibrarySheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 28.dp),
+                            .padding(horizontal = 12.dp, vertical = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Icon(
@@ -1851,12 +2067,12 @@ fun ScriptLibrarySheet(
                             tint = TextMuted,
                             modifier = Modifier.size(28.dp)
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             "No saved scripts yet",
                             color = TextPrimary,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp
+                            fontSize = 15.sp
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
@@ -1898,7 +2114,7 @@ fun ScriptLibrarySheet(
                                         Text("${item.code.lines().size} lines", color = TextSecondary, fontSize = 11.sp)
                                     }
                                     IconButton(onClick = { viewModel.deleteScript(item) }) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = TextMuted)
+                                        Icon(Icons.Default.Delete, contentDescription = "Delete this script", tint = TextMuted)
                                     }
                                 }
                             }
@@ -1945,7 +2161,7 @@ fun AiAssistantSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
                 // The keyboard must never sit on top of the prompt field. The sheet already
                 // handles the navigation bar, and the keyboard covers it while it is open,
                 // so adding both insets counted the navigation bar twice.
@@ -1957,13 +2173,13 @@ fun AiAssistantSheet(
                 Text(
                     "AI BPy Assistant",
                     color = TextPrimary,
-                    fontSize = 18.sp,
+                    fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = SpaceGroteskFontFamily
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             // ---- the one status line -------------------------------------
             Surface(
@@ -1980,7 +2196,7 @@ fun AiAssistantSheet(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
                 ) {
                     // Status dot, never colour alone: the label says ready or not too.
                     Box(
@@ -1989,7 +2205,7 @@ fun AiAssistantSheet(
                             .clip(RoundedCornerShape(50))
                             .background(if (providerReady) SuccessGreen else WarningAmber)
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         providerLabel,
                         color = TextPrimary,
@@ -2053,7 +2269,7 @@ fun AiAssistantSheet(
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.sp
                         )
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(8.dp))
                         HintLine(
                             "No API key needed — the Offline generator is in AI settings.",
                             "Offline templates"
@@ -2073,7 +2289,7 @@ fun AiAssistantSheet(
             }
             if (showFirstRunHints) Spacer(modifier = Modifier.height(12.dp))
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             // Suggestions
             Text("Try one:", color = TextSecondary, fontSize = 12.sp)
@@ -2084,7 +2300,7 @@ fun AiAssistantSheet(
                     "Medieval castle with spiral tower",
                     "Procedural sci-fi hover drone",
                     "Roblox warrior armor & helmet",
-                    "Low-poly sport car with wheels",
+                    "Low-poly sports car with wheels",
                     "Stylized pine tree cluster"
                 )
                 items(suggestions) { s ->
@@ -2129,7 +2345,7 @@ fun AiAssistantSheet(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             thinkingLogs.firstOrNull()?.takeIf { it.startsWith("🤖") }?.substringAfter("🤖 Provider: ")?.substringBefore("|")?.trim()
-                                ?: "Generating...",
+                                ?: "Generating script...",
                             color = SignalCyan,
                             fontSize = 11.sp,
                             fontFamily = RobotoMonoFontFamily
@@ -2215,7 +2431,7 @@ fun LogsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(20.dp)
+                .padding(16.dp)
                 .navigationBarsPadding()
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2290,7 +2506,7 @@ fun LogsBottomSheet(
                     }
                 }
             }
-            if (!notice.isNullOrBlank()) Spacer(modifier = Modifier.height(10.dp))
+            if (!notice.isNullOrBlank()) Spacer(modifier = Modifier.height(8.dp))
             Surface(
                 color = EditorBackground,
                 shape = RoundedCornerShape(8.dp),
@@ -2300,7 +2516,7 @@ fun LogsBottomSheet(
                     .height(240.dp)
             ) {
                 LazyColumn(modifier = Modifier.padding(12.dp)) {
-                    val logs = result?.logs ?: listOf("No execution logs recorded yet.")
+                    val logs = result?.logs ?: listOf("No logs yet — run a script and its output appears here.")
                     items(logs) { log ->
                         val isErr = log.startsWith("ERROR") || log.contains("Error") || log.contains("Exception")
                         val isStdout = log.startsWith("[stdout]")
@@ -2321,7 +2537,7 @@ fun LogsBottomSheet(
             }
 
             if (canFallbackToPreview) {
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(16.dp))
                 Button(
                     onClick = onRunPreview,
                     colors = ButtonDefaults.buttonColors(containerColor = BlenderOrange),
@@ -2360,7 +2576,7 @@ fun ExportDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (result == null) {
                     // Nothing has been generated yet, so there is nothing to export. Say so
                     // instead of offering buttons that do nothing.
@@ -2371,7 +2587,7 @@ fun ExportDialog(
                     )
                 } else {
                     Text(
-                        "Choose export format to share or import into Roblox Studio, Blender Desktop, or 3D engines:",
+                        "Choose a format — it opens in the share sheet, ready for Roblox Studio, Blender Desktop, or another 3D engine.",
                         color = TextSecondary,
                         fontSize = 13.sp
                     )
@@ -2468,8 +2684,8 @@ private fun providerHint(provider: AiProvider): String {
         AiProvider.OPENAI -> "OpenAI key (starts with sk-). Model example: gpt-4o"
         AiProvider.ANTHROPIC -> "Anthropic key. Model example: claude-sonnet-5-5"
         AiProvider.GEMINI_DIRECT -> "Gemini key from Google AI Studio. Model example: gemini-2.5-flash"
-        AiProvider.FREE_LLM_API -> "Your own FreeLLMAPI server. Address example: http://127.0.0.1:3001/v1 , model: freellmapi/auto , key: your unified key"
-        AiProvider.CUSTOM_OPENAI -> "Any OpenAI-compatible server (OpenRouter, Groq, ...). Address example: https://openrouter.ai/api/v1 , then your model name and key"
+        AiProvider.FREE_LLM_API -> "Your own FreeLLMAPI server. Address example: http://127.0.0.1:3001/v1, model: freellmapi/auto, key: your unified key"
+        AiProvider.CUSTOM_OPENAI -> "Any OpenAI-compatible server (OpenRouter, Groq, ...). Address example: https://openrouter.ai/api/v1, then your model name and key"
         else -> ""
     }
 }
@@ -2550,7 +2766,7 @@ fun ApiKeyConfigurationScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp)
+                .padding(16.dp)
         ) {
             Spacer(modifier = Modifier.height(4.dp))
 
@@ -2570,20 +2786,23 @@ fun ApiKeyConfigurationScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             if (takesKey) {
+                // The fields are capped. A pasted key is short, a pasted essay is a
+                // mistake, and an unbounded field on a phone is a field that can be made
+                // to grow until the layout gives up.
                 TextFieldWithLabel(
                     value = keyInput,
-                    onValueChange = { keyInput = it },
+                    onValueChange = { if (it.length <= MAX_KEY_CHARS) keyInput = it },
                     label = "API KEY"
                 )
                 TextFieldWithLabel(
                     value = modelInput,
-                    onValueChange = { modelInput = it },
+                    onValueChange = { if (it.length <= MAX_MODEL_NAME_CHARS) modelInput = it },
                     label = "MODEL"
                 )
                 if (showUrl) {
                     TextFieldWithLabel(
                         value = urlInput,
-                        onValueChange = { urlInput = it },
+                        onValueChange = { if (it.length <= MAX_URL_CHARS) urlInput = it },
                         label = "ADDRESS (BASE URL)"
                     )
                 }
@@ -2619,7 +2838,7 @@ fun ApiKeyConfigurationScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("High thinking", color = TextPrimary, fontSize = 13.sp)
@@ -2638,7 +2857,7 @@ fun ApiKeyConfigurationScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),

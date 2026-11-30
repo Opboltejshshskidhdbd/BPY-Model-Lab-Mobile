@@ -34,11 +34,11 @@ distributed under the GNU General Public License version 3.
 
 The corresponding source for the bundled Blender engine is available publicly:
   - the upstream fork the engine is built from
-    https://github.com/Opboltejshshskidhdbd/blender
+    https://github.com/Opboltejshshskidhdbd/blender  (release tag: engine-2)
   - the community fork it derives from
-    https://github.com/simfeo/blender
-  - the build recipe that turns it into the bundled native libraries
-    see docs/ENGINE.md in this repository
+    https://github.com/simfeo/blender  (branch: android)
+  - how the bundle is fetched and packaged into the APK
+    see docs/ENGINE.md and .github/workflows/build-apk.yml in this repository
 
 Blender is distributed in the hope that it will be useful, but WITHOUT ANY
 WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A

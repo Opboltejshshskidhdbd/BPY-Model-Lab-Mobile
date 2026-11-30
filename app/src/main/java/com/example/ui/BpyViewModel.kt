@@ -214,6 +214,12 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     private val _runSequence = MutableStateFlow(0)
     val runSequence: StateFlow<Int> = _runSequence.asStateFlow()
 
+    // ---------------- the viewport's WebView ----------------
+    // The viewer is a WebView, and a WebView torn down and rebuilt on every rotation
+    // meant the model was re-parsed from scratch each time the phone turned. The holder
+    // lives here, above the composition, so the renderer survives a configuration change.
+    val viewerHolder = com.example.ui.viewer.WebViewHolder()
+
     // ---------------- API provider settings ----------------
     // This lives in the ViewModel, not in the assistant sheet. The sheet used to own it as
     // local state, so opening the settings from inside the sheet meant the state was
@@ -597,30 +603,51 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Writes the model's bytes to a file and returns where they went.
+     * Writes model bytes to a file and returns where they went.
      *
-     * The file lives in the cache, so the system may reclaim it; the app keeps the path in
-     * the result and falls back to the base64 if the file has gone.
+     * Each file is named for the moment it was written, so the viewer can tell one model
+     * from the next, and only the newest few are kept. The file lives in the cache, so the
+     * system may reclaim it; the app keeps the path in the result and falls back to the
+     * base64 if the file has gone.
+     *
+     * Writing can fail for one honest reason: the phone is out of room. Saying so is better
+     * than falling back to the base64 route, which stalls the app on a very large string
+     * and looks like a freeze.
      */
-    private suspend fun writeGlbToFile(glbBase64: String?): String? = withContext(Dispatchers.IO) {
-        val b64 = glbBase64 ?: return@withContext null
+    private suspend fun writeGlbBytesToFile(bytes: ByteArray): String? = withContext(Dispatchers.IO) {
         try {
-            val payload = if (b64.startsWith("data:")) b64.substringAfter(',') else b64
-            val bytes = android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
             val dir = File(getApplication<Application>().cacheDir, "viewer").apply { mkdirs() }
-            // Each run gets its own file. A shared name meant the viewer could not tell one
-            // model from the next, and the second run left the old model on screen.
             val file = File(dir, "model_${System.currentTimeMillis()}.glb")
             file.writeBytes(bytes)
-            // Keep only the newest few; the rest are dead weight.
             dir.listFiles { f -> f.name.startsWith("model_") && f.name.endsWith(".glb") }
                 ?.sortedByDescending { it.lastModified() }
                 ?.drop(3)
                 ?.forEach { it.delete() }
             file.absolutePath
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            _runNotice.value = "The model was made, but it could not be saved on this phone " +
+                "(${e.message ?: "not enough storage"}). Free some space and run it again."
             null
         }
+    }
+
+    /**
+     * Writes a base64 model to a file.
+     *
+     * The decode lives here, in the IO dispatcher, so the UI thread never touches the
+     * string. Everything after that is the shared byte-writing path.
+     */
+    private suspend fun writeGlbToFile(glbBase64: String?): String? = withContext(Dispatchers.IO) {
+        val b64 = glbBase64 ?: return@withContext null
+        val bytes = try {
+            val payload = if (b64.startsWith("data:")) b64.substringAfter(',') else b64
+            android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
+        } catch (e: Throwable) {
+            _runNotice.value = "The model could not be read from the engine " +
+                "(${e.message ?: "bad data"}). Run the script again."
+            return@withContext null
+        }
+        writeGlbBytesToFile(bytes)
     }
 
     /** Attaches the model's file path to a result, if one was written. */
@@ -947,9 +974,21 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
                     "last_run",
                     "Last run: model ${model.variantId}, ${quality.label}, triplane ${result.triplaneMs / 1000}s, total ${result.totalMs / 1000}s"
                 ).apply()
+                // The result is written to a file, exactly as a script's model is. Handing
+                // the viewer a base64 string meant the bytes were turned into text, copied
+                // and passed across the JavaScript bridge — the thing that froze the app on
+                // a heavy model.
+                val glbPath = writeGlbBytesToFile(result.glb)
                 _executionResult.value = ExecutionResult(
                     success = true,
-                    glbBase64 = android.util.Base64.encodeToString(result.glb, android.util.Base64.NO_WRAP),
+                    glbBase64 = if (glbPath == null) {
+                        // The file could not be written, so the bytes travel as a string.
+                        // Slower, but the model still arrives.
+                        android.util.Base64.encodeToString(result.glb, android.util.Base64.NO_WRAP)
+                    } else {
+                        null
+                    },
+                    glbFilePath = glbPath,
                     vertexCount = result.vertices,
                     faceCount = result.triangles,
                     executionTimeMs = System.currentTimeMillis() - started,
@@ -1169,14 +1208,30 @@ print("Importing ${_currentTitle.value} generated via BPy Model Lab...")
         // The model on screen is the one the user wants to export. After a restart that is
         // the restored model, which is not in the last run's result — exporting the run
         // result instead left the restored model with no way out.
-        val result = _renderedResult.value ?: _executionResult.value ?: return
+        val result = _renderedResult.value ?: _executionResult.value
+        if (result == null) {
+            Toast.makeText(
+                context,
+                "There is no model to export yet. Run the script first.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
         try {
             val cacheDir = context.cacheDir
             val filename = "bpy_model_${System.currentTimeMillis()}"
 
+            // Every branch below can fail, and a silent return leaves the user tapping a
+            // button that appears to do nothing. Each failure says what is missing.
+            fun fail(message: String): Nothing {
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                throw IllegalStateException(message)
+            }
+
             val file = when (format.uppercase()) {
                 "OBJ" -> {
-                    val objContent = result.objText ?: return
+                    val objContent = result.objText
+                        ?: fail("There is no OBJ for this model. Run the script again and export straight after.")
                     val f = File(cacheDir, "$filename.obj")
                     f.writeText(objContent)
                     f
@@ -1195,7 +1250,8 @@ print("Importing ${_currentTitle.value} generated via BPy Model Lab...")
                     if (fromFile != null) {
                         fromFile.copyTo(f, overwrite = true)
                     } else {
-                        val glbBase64 = result.glbBase64?.substringAfter("base64,") ?: return
+                        val glbBase64 = result.glbBase64?.substringAfter("base64,")
+                            ?: fail("There is no model to export yet. Run the script first.")
                         val bytes = android.util.Base64.decode(glbBase64, android.util.Base64.DEFAULT)
                         FileOutputStream(f).use { it.write(bytes) }
                     }
