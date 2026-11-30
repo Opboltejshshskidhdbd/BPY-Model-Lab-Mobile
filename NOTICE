@@ -40,6 +40,14 @@ The corresponding source for the bundled Blender engine is available publicly:
   - how the bundle is fetched and packaged into the APK
     see docs/ENGINE.md and .github/workflows/build-apk.yml in this repository
 
+Blender's own code is GPL-3.0 only — "apart from the GNU GPL, Blender is not
+available under other licenses" (Blender Foundation). The other files under
+docs/license/ in the engine source (MIT, BSD, Apache-2.0, zlib, MPL-2.0, ...)
+are the licences of the third-party libraries Blender bundles, all of them
+GPL-compatible; they do not offer Blender itself under any other licence. Their
+texts ship with the engine source at docs/license/ in the fork linked above, and
+this project carries that pointer here.
+
 Blender is distributed in the hope that it will be useful, but WITHOUT ANY
 WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 PARTICULAR PURPOSE.

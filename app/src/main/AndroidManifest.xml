@@ -14,7 +14,6 @@
         android:name=".BpyApp"
         android:allowBackup="true"
         android:usesCleartextTraffic="true"
-        android:extractNativeLibs="true"
         android:largeHeap="true"
         android:enableOnBackInvokedCallback="true"
         android:dataExtractionRules="@xml/data_extraction_rules"

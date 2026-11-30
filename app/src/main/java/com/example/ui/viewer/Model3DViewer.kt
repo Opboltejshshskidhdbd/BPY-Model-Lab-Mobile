@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.ui.theme.EditorBackground
 import org.json.JSONObject
 
 @SuppressLint("SetJavaScriptEnabled")
