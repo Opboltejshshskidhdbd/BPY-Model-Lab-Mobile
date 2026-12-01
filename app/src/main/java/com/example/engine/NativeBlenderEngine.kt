@@ -325,6 +325,19 @@ object NativeBlenderEngine {
         } catch (_: Exception) {}
     }
 
+    /**
+     * Brings the app's own activity to the front.
+     *
+     * The engine is an Activity in another process, and Android can refuse to start an
+     * activity for an app that is in the background. From the MCP connector that matters
+     * in exactly the case the connector is for: the user is at a desktop and the phone is
+     * on the table. A refused launch looks like an engine process that appears and dies
+     * within two seconds, with nothing written.
+     */
+    fun foregroundApp(context: Context) {
+        bringMainActivityToFront(context)
+    }
+
     private fun bringMainActivityToFront(context: Context) {
         try {
             val bringToFront = Intent(context, MainActivity::class.java).apply {

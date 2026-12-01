@@ -60,9 +60,9 @@ class McpService : Service() {
 
     private fun startForegroundWithNotification() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            // A notification icon is a silhouette, so the monochrome variant is the right
-            // one. The four-colour app mark would be flattened to a white blob.
-            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            // A notification icon is a silhouette, so the artwork's own shape is the right
+            // one. The whole picture would shrink to a smudge at twenty-four pixels.
+            .setSmallIcon(R.drawable.ic_notification_mark)
             .setContentTitle("BPy connector is on")
             .setContentText(_url.value ?: "Starting…")
             .setStyle(NotificationCompat.BigTextStyle().bigText(

@@ -69,6 +69,7 @@ class McpTools(private val context: Context) {
             "code" to str("The Blender Python")
         )))
         .put(tool("bpy_get_status", "Whether the engine is available, whether a run is in progress, and what the last run produced.", schema()))
+        .put(tool("bpy_diagnostics", "Report the engine's own state on this phone: whether its runtime is unpacked, whether the native libraries were extracted to disk, what the last crash said, and whether the engine process is running. Use this when a run will not start.", schema()))
         .put(tool("bpy_get_viewport", "A PNG screenshot of the app's current 3D viewport, so you can see the model you just made. Only works while the app is on screen.", schema()))
 
     private fun tool(name: String, description: String, inputSchema: JSONObject) = JSONObject()
@@ -94,6 +95,7 @@ class McpTools(private val context: Context) {
         "bpy_get_script" -> getScript(args)
         "bpy_save_script" -> saveScript(args)
         "bpy_get_status" -> textResult(statusText())
+        "bpy_diagnostics" -> textResult(diagnostics())
         "bpy_get_viewport" -> screenshot()
         else -> textResult("Unknown tool: $name", isError = true)
     }
@@ -118,6 +120,15 @@ class McpTools(private val context: Context) {
             return textResult("A script is already running on this phone. Wait for it to finish, then try again.", isError = true)
         }
         try {
+            // The engine is an Activity in another process, and Android refuses to start
+            // an activity for an app that is in the background. The connector is mostly
+            // used from a desktop while the phone lies on a table, so the app is brought
+            // forward first — which is also nice to watch, because the model being built
+            // appears on the phone.
+            NativeBlenderEngine.foregroundApp(context)
+            // Let the activity come up before the engine is asked to start.
+            Thread.sleep(800)
+
             val result = runBlocking { NativeBlenderEngine.execute(context, script) }
             McpState.lastResult = result
             if (args.has("title")) {
@@ -192,6 +203,54 @@ class McpTools(private val context: Context) {
                 append("Nothing has run yet in this session.\n")
             }
             append("Model resource: ").append(if (McpState.lastModelPath != null) MODEL_URI else "none")
+        }
+    }
+
+    /**
+     * What the engine looks like from the inside.
+     *
+     * A run that will not start is the hardest kind of failure to see, because the app
+     * only knows that the process died. This reports the things that decide whether it
+     * can start at all: whether the runtime was unpacked, whether the native libraries
+     * were put on disk where Python can load them, what the last crash said, and whether
+     * the engine process is running right now.
+     */
+    private fun diagnostics(): String {
+        val files = context.filesDir
+        val nativeDir = context.applicationInfo.nativeLibraryDir
+        val libBlender = File(nativeDir, "libblender.so")
+        val libPython = File(nativeDir, "libpython3.13.so")
+        val runtimeMarker = File(files, "blender/5.3")
+        val argsFile = File(files, "blender_args.txt")
+        val crashFile = File(files, "last_crash.txt")
+        val engineDir = File(files, "engine")
+
+        return buildString {
+            append("ANDROID ").append(android.os.Build.VERSION.RELEASE)
+            append(" (sdk ").append(android.os.Build.VERSION.SDK_INT).append(")\n")
+            append("nativeLibraryDir: ").append(nativeDir).append('\n')
+            append("  libblender.so on disk: ").append(libBlender.exists()).append('\n')
+            append("  libpython3.13.so on disk: ").append(libPython.exists()).append('\n')
+            append("  the directory has files in it: ")
+            append(File(nativeDir).list()?.size ?: 0).append('\n')
+            append("engine runtime unpacked (files/blender/5.3): ")
+            append(runtimeMarker.exists()).append('\n')
+            append("blender_args.txt: ")
+            append(if (argsFile.exists()) argsFile.readText().trim() else "(missing)").append('\n')
+            append("engine directory: ").append(engineDir.absolutePath).append('\n')
+            engineDir.listFiles()?.forEach { f ->
+                append("  ").append(f.name).append("  ").append(f.length()).append(" bytes\n")
+            }
+            append("engine process alive: ")
+            append(NativeBlenderEngine.isEngineProcessAlive(context)).append('\n')
+            append("last crash: ")
+            append(
+                if (crashFile.exists() && crashFile.length() > 0) {
+                    "\n" + crashFile.readText().take(1500)
+                } else {
+                    "(none recorded)"
+                }
+            )
         }
     }
 

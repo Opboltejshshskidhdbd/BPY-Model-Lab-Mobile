@@ -51,9 +51,10 @@ wall is the same thickness all the way round. The letter is 33 units wide and 60
 and the extrusion pushes the solid 6.5 units down and to the right. The silhouette is
 traced as one loop, and the counters are cut even-odd, so they read as recesses into the
 solid behind the letter rather than as holes through to the ground. Everything is
-generated from one Python source of truth (tools/generate_launcher_icons.py) that emits
-both the VectorDrawable and the rasterised PNGs, so the adaptive icon and the legacy
-bitmaps can never drift apart. The rasteriser supersamples 4x4 per pixel; a naive
+supplied as a picture at brand/icon-source.png and applied everywhere by
+tools/apply_icon_image.py: the launcher at every density, the adaptive foreground and
+monochrome layers, the 28dp in-app mark cropped to the artwork, and the notification's
+silhouette. The rasteriser supersamples 4x4 per pixel; a naive
 point-in-polygon test leaves every edge stair-stepped, which is what makes a generated
 icon look cheap.
 

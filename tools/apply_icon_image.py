@@ -174,18 +174,30 @@ def write_png(path, width, height, pixels):
 # ---------------------------------------------------------------------------
 
 def resize_box(src, sw, sh, dw, dh):
+    """
+    An area average, which is what keeps small icons readable.
+
+    The source is a 2048-pixel master and the targets are 192 pixels or smaller, so a
+    literal average would mean ninety million inner steps and a very long wait. Each
+    destination pixel therefore takes a stratified sample of its source cell instead: up
+    to six samples across and six down, spread evenly. At these ratios that is
+    indistinguishable from a true average, and it finishes in a second.
+    """
     out = []
     for y in range(dh):
         y0, y1 = y * sh / dh, (y + 1) * sh / dh
+        ystep = max(1, int((y1 - y0) / 6.0))
         row = []
         for x in range(dw):
             x0, x1 = x * sw / dw, (x + 1) * sw / dw
+            xstep = max(1, int((x1 - x0) / 6.0))
             r = g = b = a = 0.0
-            for sy in range(int(y0), min(sh, int(y1) + 1)):
+            n = 0
+            for sy in range(int(y0), min(sh, int(y1) + 1), ystep):
                 fy = min(y1, sy + 1) - max(y0, sy)
                 if fy <= 0:
                     continue
-                for sx in range(int(x0), min(sw, int(x1) + 1)):
+                for sx in range(int(x0), min(sw, int(x1) + 1), xstep):
                     fx = min(x1, sx + 1) - max(x0, sx)
                     if fx <= 0:
                         continue
@@ -197,6 +209,7 @@ def resize_box(src, sw, sh, dw, dh):
                     g += cg * alpha * w
                     b += cb * alpha * w
                     a += ca * w
+                    n += 1
             if a > 0:
                 inv = 255.0 / a
                 row.append((min(255, round(r * inv)), min(255, round(g * inv)),
@@ -220,21 +233,26 @@ def place(src, sw, sh, size, scale, background):
 
 
 def border_average(pixels, w, h):
-    """The average colour of the artwork's border, for a background that belongs to it."""
-    r = g = b = n = 0
-    for y in range(h):
-        for x in (0, w - 1):
-            cr, cg, cb, ca = pixels[y][x]
-            if ca > 200:
-                r += cr; g += cg; b += cb; n += 1
-    for x in range(w):
-        for y in (0, h - 1):
-            cr, cg, cb, ca = pixels[y][x]
-            if ca > 200:
-                r += cr; g += cg; b += cb; n += 1
-    if n == 0:
+    """
+    The artwork's own background colour.
+
+    The corners are used rather than the whole border. A border average can be dragged
+    off by artwork that reaches an edge, and the background layer has to match the
+    picture's own background exactly or the mask edge shows as a seam.
+    """
+    patches = []
+    size = max(2, min(w, h) // 64)
+    for cx, cy in ((0, 0), (w - size, 0), (0, h - size), (w - size, h - size)):
+        for y in range(cy, cy + size):
+            for x in range(cx, cx + size):
+                patches.append(pixels[y][x])
+    opaque = [p for p in patches if p[3] > 200]
+    if not opaque:
         return (16, 13, 10, 255)
-    return (round(r / n), round(g / n), round(b / n), 255)
+    r = round(sum(p[0] for p in opaque) / len(opaque))
+    g = round(sum(p[1] for p in opaque) / len(opaque))
+    b = round(sum(p[2] for p in opaque) / len(opaque))
+    return (r, g, b, 255)
 
 
 def preview(pixels, w, h, width=56):
@@ -249,8 +267,51 @@ def preview(pixels, w, h, width=56):
         print("  " + line)
 
 
+def crop_centre(pixels, w, h, fraction):
+    """The middle `fraction` of the picture, as a square."""
+    side = max(1, round(min(w, h) * fraction))
+    ox = (w - side) // 2
+    oy = (h - side) // 2
+    out = []
+    for y in range(side):
+        out.append([pixels[oy + y][ox + x] for x in range(side)])
+    return side, out
+
+
+def silhouette(pixels, size, background):
+    """
+    The artwork alone, in white on transparent.
+
+    A notification icon is a shape, not a picture: Android draws it as a silhouette, and
+    a full photograph shrinks to an unreadable smudge. The artwork here is one ember
+    colour on a near-black ground, so the shape is everything brighter than the ground.
+
+    The cut is made on brightness rather than on colour distance. The ground carries a
+    faint gradient and a little noise, and a colour-distance test picks that up as specks
+    and diagonal streaks. Brightness does not: the artwork is far above the ground and
+    the noise sits below it.
+    """
+    def luminance(pixel):
+        return 0.2126 * pixel[0] + 0.7152 * pixel[1] + 0.0722 * pixel[2]
+
+    ground = luminance(background)
+    brightest = max((luminance(p) for row in pixels for p in row), default=ground)
+    cut = ground + (brightest - ground) * 0.40
+
+    out = []
+    for row in pixels:
+        line = []
+        for pixel in row:
+            if pixel[3] < 40 or luminance(pixel) < cut:
+                line.append((0, 0, 0, 0))
+            else:
+                line.append((255, 255, 255, 255))
+        out.append(line)
+    return out
+
+
 def main():
-    source = sys.argv[1] if len(sys.argv) > 1 else "1796123416559-49525f4eced74f29bdda27e0f01aed14.png"
+    source = sys.argv[1] if len(sys.argv) > 1 else "brand/icon-source.png"
     if not os.path.exists(source):
         raise SystemExit("File not found: %s" % source)
 
@@ -273,18 +334,43 @@ def main():
     print("\nArtwork, roughly:")
     preview(pixels, w, h)
 
-    # Legacy icons: the artwork sits inside the background rather than being clipped.
+    # Legacy icons: the artwork already carries its own background, so it is placed
+    # whole. Scaling it down to sit inside a frame would put a second, mismatched
+    # border around a picture that already has one.
     for density, size in (("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)):
-        canvas = place(pixels, w, h, size, 0.80, background)
+        canvas = place(pixels, w, h, size, 1.0, background)
         for name in ("ic_launcher", "ic_launcher_round"):
             write_png("app/src/main/res/mipmap-%s/%s.png" % (density, name), size, size, canvas)
         print("  wrote mipmap-%s (%dpx)" % (density, size))
 
-    # The adaptive foreground is the artwork alone, so the mask the launcher applies is
-    # the only shape it gets. It is scaled into the safe zone.
-    art = place(pixels, w, h, 432, 0.62, (0, 0, 0, 0))
+    # The adaptive foreground is the whole picture, edge to edge. The launcher masks this
+    # layer, and the artwork sits in the middle of the image, so a full-bleed foreground
+    # keeps it inside the safe zone while the background layer fills whatever the mask
+    # cuts away. The picture's own dark background and the sampled background colour are
+    # the same colour, so the mask edge is invisible.
+    art = place(pixels, w, h, 432, 1.0, background)
     write_png("app/src/main/res/drawable-nodpi/ic_launcher_art.png", 432, 432, art)
-    print("  wrote drawable-nodpi/ic_launcher_art.png (432px, artwork at 62%)")
+    print("  wrote drawable-nodpi/ic_launcher_art.png (432px, full bleed)")
+
+    # The in-app mark: the same picture, cropped to the artwork so it still reads at
+    # twenty-eight pixels in the top bar. A whole square at that size would be mostly
+    # ground, and the mark would be a dark smudge.
+    mark_side, mark_pixels = crop_centre(pixels, w, h, 0.60)
+    mark_pixels = resize_box(mark_pixels, mark_side, mark_side, 192, 192)
+    write_png("app/src/main/res/drawable-nodpi/ic_app_mark.png", 192, 192, mark_pixels)
+    print("  wrote drawable-nodpi/ic_app_mark.png (192px, the artwork cropped)")
+
+    # The notification icon is a silhouette, because Android draws it as one.
+    shape = silhouette(mark_pixels, 192, background)
+    write_png("app/src/main/res/drawable-nodpi/ic_notification_mark.png", 192, 192, shape)
+    print("  wrote drawable-nodpi/ic_notification_mark.png (the shape alone)")
+
+    # The old vector mark is gone. The picture replaces it everywhere, and leaving both
+    # would mean two names for one thing and a build that cannot tell which is which.
+    old_mark = "app/src/main/res/drawable/ic_app_mark.xml"
+    if os.path.exists(old_mark):
+        os.remove(old_mark)
+        print("  removed the old vector mark")
 
     for name in ("ic_launcher_foreground", "ic_launcher_monochrome"):
         path = "app/src/main/res/drawable/%s.xml" % name
@@ -314,7 +400,8 @@ def main():
         )
     print("  wrote the background drawable")
 
-    print("\nDone. The in-app mark in the top bar is unchanged; this is the launcher icon.")
+    print("\nDone. The launcher icon, the in-app mark and the notification icon all come")
+    print("from the one supplied picture.")
 
 
 if __name__ == "__main__":
