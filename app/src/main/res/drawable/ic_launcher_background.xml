@@ -1,16 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The room: Obsidian Ground, with a single hairline floor rule where the
-     atelier's bench edge would be. -->
+<!-- A flat background sampled from the artwork, instead of the old vector. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:pathData="M0,0h108v108h-108z"
-        android:fillColor="#100D0A" />
-    <path
-        android:pathData="M18,86 L90,86"
-        android:strokeColor="#2E241B"
-        android:strokeWidth="1" />
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z"
+        android:fillColor="#1F1916" />
 </vector>

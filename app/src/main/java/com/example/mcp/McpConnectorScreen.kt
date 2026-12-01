@@ -446,7 +446,9 @@ private suspend fun testing(token: String): String =
                 .build()
 
             client.newCall(request).execute().use { response ->
-                val text = response.body.string()
+                // The response body is nullable in OkHttp's Kotlin signature, so the safe
+                // call stays. Asserting it non-null would be a crash on an empty answer.
+                val text = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     return@withContext "The connector answered with ${response.code}. Is it switched on?"
                 }
