@@ -384,6 +384,7 @@ fun BpyModelLabScreen(
     val showLibraryPanel by viewModel.showLibraryPanel.collectAsState()
     val showPhotoSurface by viewModel.showPhotoSurface.collectAsState()
     val showApiSettings by viewModel.showApiSettings.collectAsState()
+    val showMcpConnector by viewModel.showMcpConnector.collectAsState()
 
     // Open a script from the phone's files, instead of pasting a thousand lines through
     // a keyboard. The picker takes any text file; a .py file is what it is usually for.
@@ -988,6 +989,13 @@ fun BpyModelLabScreen(
             startProvider = currentProvider,
             onDismiss = { viewModel.closeApiSettings() }
         )
+    }
+
+    if (showMcpConnector) {
+        // The connector is a destination too: it owns its Back, so a back press leaves the
+        // connector rather than closing the whole app.
+        BackHandler(enabled = true) { viewModel.closeMcpConnector() }
+        com.example.mcp.McpConnectorScreen(onBack = { viewModel.closeMcpConnector() })
     }
 
     if (showAiSheet) {
@@ -1930,6 +1938,24 @@ fun ScriptLibrarySheet(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Turn a photo into a 3D model", color = TextSecondary)
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // The MCP connector: the phone as a tool any desktop AI client can call.
+            OutlinedButton(
+                onClick = { viewModel.openMcpConnector() },
+                modifier = Modifier.fillMaxWidth(),
+                border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber)
+            ) {
+                Icon(
+                    Icons.Outlined.Hub,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = BlenderOrange
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("BPy connector — let a desktop AI drive this phone", color = TextSecondary)
             }
 
             Spacer(modifier = Modifier.height(16.dp))

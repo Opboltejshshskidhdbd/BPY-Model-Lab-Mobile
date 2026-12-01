@@ -198,6 +198,10 @@ class WebViewHolder {
         }
         this.webView = webView
         isReady = false
+        // The MCP connector can take a screenshot of the viewport, so it needs a way to
+        // find the live WebView. The reference is published here, where the WebView is
+        // known, rather than from the view model, which does not see it being created.
+        com.example.mcp.McpState.webView = webView
     }
 
     fun loadModel(meshJson: String?, glbBase64: String?, glbUrl: String? = null) {

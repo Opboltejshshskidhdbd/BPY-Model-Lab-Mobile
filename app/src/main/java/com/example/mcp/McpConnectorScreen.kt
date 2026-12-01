@@ -1,0 +1,461 @@
+package com.example.mcp
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.HairlineUmber
+import com.example.ui.theme.ObsidianGround
+import com.example.ui.theme.PanelRaised
+import com.example.ui.theme.PanelCharcoal
+import com.example.ui.theme.RobotoMonoFontFamily
+import com.example.ui.theme.SignalCyan
+import com.example.ui.theme.SpaceGroteskFontFamily
+import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.WarningAmber
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+/**
+ * The connector's surface: turn it on, see where it is, and copy what a client needs.
+ *
+ * This is a machine's address, so it is shown the way the app shows anything a machine
+ * produced — monospace, on a panel, with a hairline. The only saturated thing here is the
+ * one button that acts.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun McpConnectorScreen(
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val url by McpService.url.collectAsState()
+    var tokenVisible by remember { mutableStateOf(false) }
+    var probe by remember { mutableStateOf<String?>(null) }
+
+    // The token is state, not a remembered constant, so making a new one updates what the
+    // screen shows and what the snippets below copy.
+    var token by remember { mutableStateOf(McpService.token(context)) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianGround)
+    ) {
+        // ---- the bar ----------------------------------------------------
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp)
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    Icons.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = "Back",
+                    tint = TextSecondary
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            Text(
+                "BPy connector",
+                color = TextPrimary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = SpaceGroteskFontFamily
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .navigationBarsPadding()
+        ) {
+            Spacer(Modifier.height(4.dp))
+
+            // ---- what this is ----------------------------------------------
+            Text(
+                "Let any AI client drive this phone's Blender.",
+                color = TextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                fontFamily = SpaceGroteskFontFamily
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Claude Code, Claude on the web, DeepSeek Harness, Cursor — anything that speaks " +
+                    "Model Context Protocol can run scripts on the real engine here and take the " +
+                    "model back. The connector listens on this phone's own address, on this Wi-Fi.",
+                color = TextSecondary,
+                fontSize = 13.sp,
+                lineHeight = 19.sp
+            )
+
+            Spacer(Modifier.height(20.dp))
+
+            // ---- the switch -------------------------------------------------
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = PanelCharcoal,
+                border = BorderStroke(1.dp, HairlineUmber),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Accept connections", color = TextPrimary, fontSize = 13.sp)
+                        Text(
+                            if (url != null) "Listening. Leave the phone on to keep it reachable."
+                            else "Off. Nothing can reach this phone while it is off.",
+                            color = TextMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Switch(
+                        checked = url != null,
+                        onCheckedChange = { on ->
+                            if (on) McpService.start(context) else McpService.stop(context)
+                        },
+                        modifier = Modifier.size(48.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // ---- the address -------------------------------------------------
+            MachineField(
+                label = "ADDRESS",
+                value = url ?: "off",
+                monospace = true,
+                onCopy = { url?.let { clipboard.setText(AnnotatedString(it)) } },
+                copyEnabled = url != null
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            // ---- the token ----------------------------------------------------
+            MachineField(
+                label = "TOKEN",
+                value = if (tokenVisible) token else "•".repeat(24),
+                monospace = true,
+                onCopy = { clipboard.setText(AnnotatedString(token)) },
+                extraAction = {
+                    IconButton(onClick = { tokenVisible = !tokenVisible }) {
+                        Icon(
+                            if (tokenVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            contentDescription = if (tokenVisible) "Hide the token" else "Show the token",
+                            tint = TextSecondary
+                        )
+                    }
+                }
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                MachineButton(
+                    text = "New token",
+                    onClick = {
+                        token = McpService.regenerateToken(context)
+                        scope.launch {
+                            probe = "A new token was made. Update it in every client you use."
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                MachineButton(
+                    text = "Test",
+                    onClick = {
+                        scope.launch {
+                            probe = testing(token)
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            if (probe != null) {
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = PanelRaised,
+                    border = BorderStroke(
+                        1.dp,
+                        if (probe!!.startsWith("OK")) SuccessGreen.copy(alpha = 0.5f) else WarningAmber.copy(alpha = 0.5f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        probe!!,
+                        color = if (probe!!.startsWith("OK")) SuccessGreen else TextSecondary,
+                        fontSize = 12.sp,
+                        fontFamily = RobotoMonoFontFamily,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+
+            // ---- how to connect ----------------------------------------------
+            Text(
+                "HOW TO CONNECT",
+                color = TextMuted,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = RobotoMonoFontFamily
+            )
+            Spacer(Modifier.height(8.dp))
+
+            ConnectSnippet(
+                "Claude Code (terminal)",
+                """
+                claude mcp add bpy --transport http "${url ?: "http://YOUR-PHONE-IP:8765/mcp"}" \\
+                  --header "Authorization: Bearer $token"
+                """.trimIndent()
+            )
+            Spacer(Modifier.height(10.dp))
+            ConnectSnippet(
+                "DeepSeek Harness (config)",
+                """
+                {
+                  "mcpServers": {
+                    "bpy": {
+                      "type": "http",
+                      "url": "${url ?: "http://YOUR-PHONE-IP:8765/mcp"}",
+                      "headers": { "Authorization": "Bearer $token" }
+                    }
+                  }
+                }
+                """.trimIndent()
+            )
+
+            Spacer(Modifier.height(16.dp))
+
+            Text(
+                "The address changes when the phone joins a different network. The token stays " +
+                    "the same until you make a new one. Anyone on this Wi-Fi who has the token can " +
+                    "run code on this phone, so keep it to yourself.",
+                color = TextMuted,
+                fontSize = 11.sp,
+                lineHeight = 16.sp
+            )
+
+            Spacer(Modifier.height(32.dp))
+        }
+    }
+}
+
+/** A label, a value, and the two actions that act on it. */
+@Composable
+private fun MachineField(
+    label: String,
+    value: String,
+    monospace: Boolean = true,
+    onCopy: (() -> Unit)? = null,
+    copyEnabled: Boolean = true,
+    extraAction: (@Composable () -> Unit)? = null
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = PanelCharcoal,
+        border = BorderStroke(1.dp, HairlineUmber),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                label,
+                color = TextMuted,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = RobotoMonoFontFamily
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                value,
+                color = if (value == "off") TextMuted else TextPrimary,
+                fontSize = 13.sp,
+                fontFamily = if (monospace) RobotoMonoFontFamily else SpaceGroteskFontFamily,
+                lineHeight = 18.sp
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (onCopy != null) {
+                    IconButton(onClick = onCopy, enabled = copyEnabled) {
+                        Icon(
+                            Icons.Filled.ContentCopy,
+                            contentDescription = "Copy $label",
+                            tint = if (copyEnabled) SignalCyan else TextMuted
+                        )
+                    }
+                }
+                if (extraAction != null) extraAction()
+            }
+        }
+    }
+}
+
+@Composable
+private fun MachineButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        color = PanelRaised,
+        border = BorderStroke(1.dp, HairlineUmber),
+        modifier = modifier.height(48.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Text(
+                text,
+                color = TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                fontFamily = SpaceGroteskFontFamily
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConnectSnippet(title: String, snippet: String) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = PanelCharcoal,
+        border = BorderStroke(1.dp, HairlineUmber),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                title,
+                color = TextSecondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                fontFamily = SpaceGroteskFontFamily
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                snippet,
+                color = SignalCyan,
+                fontSize = 11.sp,
+                fontFamily = RobotoMonoFontFamily,
+                lineHeight = 16.sp
+            )
+        }
+    }
+}
+
+/**
+ * A real round trip: initialize, then list the tools.
+ *
+ * A switch that says "on" is worth nothing if the client cannot actually reach it, so the
+ * Test button speaks the protocol rather than checking a flag.
+ */
+private suspend fun testing(token: String): String =
+    withContext(Dispatchers.IO) {
+        val client = OkHttpClient.Builder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+        try {
+            val body = JSONObject()
+                .put("jsonrpc", "2.0")
+                .put("id", 1)
+                .put("method", "initialize")
+                .put("params", JSONObject()
+                    .put("protocolVersion", "2025-11-25")
+                    .put("capabilities", JSONObject())
+                    .put("clientInfo", JSONObject().put("name", "bpy-probe").put("version", "1")))
+                .toString()
+                .toRequestBody("application/json".toMediaType())
+
+            val request = Request.Builder()
+                .url("http://127.0.0.1:${McpServer.DEFAULT_PORT}/mcp")
+                .addHeader("Authorization", "Bearer $token")
+                .addHeader("Accept", "application/json, text/event-stream")
+                .post(body)
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val text = response.body.string()
+                if (!response.isSuccessful) {
+                    return@withContext "The connector answered with ${response.code}. Is it switched on?"
+                }
+                val parsed = JSONObject(text)
+                val name = parsed.optJSONObject("result")
+                    ?.optJSONObject("serverInfo")?.optString("name").orEmpty()
+                "OK — the connector answered as '$name'. A client on this network can reach it."
+            }
+        } catch (e: Exception) {
+            "Could not reach the connector: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }

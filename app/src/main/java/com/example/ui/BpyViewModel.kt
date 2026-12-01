@@ -227,6 +227,20 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     private val _showApiSettings = MutableStateFlow(false)
     val showApiSettings: StateFlow<Boolean> = _showApiSettings.asStateFlow()
 
+    // ---------------- the MCP connector ----------------
+    // The connector is a destination of its own, like the API provider settings: a screen
+    // that can be opened from the assistant and closed with Back.
+    private val _showMcpConnector = MutableStateFlow(false)
+    val showMcpConnector: StateFlow<Boolean> = _showMcpConnector.asStateFlow()
+
+    fun openMcpConnector() {
+        _showMcpConnector.value = true
+    }
+
+    fun closeMcpConnector() {
+        _showMcpConnector.value = false
+    }
+
     fun openApiSettings() {
         _showApiSettings.value = true
     }
@@ -381,6 +395,10 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         _currentCode.value = newCode
         _canUndo.value = undoStack.isNotEmpty()
         _canRedo.value = false
+        // The MCP connector offers the script in the editor to outside callers, so it has
+        // to hear about every edit rather than only about the ones that came from the
+        // connector itself.
+        com.example.mcp.McpState.currentCode = newCode
         schedulePersist()
     }
 
@@ -426,6 +444,7 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateTitle(newTitle: String) {
         _currentTitle.value = newTitle.take(MAX_TITLE_LEN)
+        com.example.mcp.McpState.currentTitle = _currentTitle.value
         schedulePersist()
     }
 
@@ -588,6 +607,10 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         val finished = result.withGlbFile(writeGlbToFile(result.glbBase64))
         _executionResult.value = finished
         _runSequence.value = _runSequence.value + 1
+        // The connector reports the last run to outside callers and serves the model as a
+        // resource, so both have to be published the moment a run finishes.
+        com.example.mcp.McpState.lastResult = finished
+        com.example.mcp.McpState.lastModelPath = finished.glbFilePath
         // The viewport keeps the last good model: only a successful, renderable run replaces it.
         if (finished.success && (finished.glbBase64 != null || finished.meshJson != null)) {
             _renderedResult.value = finished

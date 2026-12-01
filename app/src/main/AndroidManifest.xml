@@ -4,6 +4,11 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- The MCP connector serves the phone's Blender engine to a desktop client, and has to
+         keep answering while the screen is off. Android 14+ wants the typed permission too. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-feature
         android:name="android.hardware.vulkan.version"
@@ -51,6 +56,14 @@
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|screenLayout|density|navigation|uiMode">
             <meta-data android:name="android.app.lib_name" android:value="blender" />
         </activity>
+
+        <!-- The MCP connector. It answers Model Context Protocol calls from a desktop
+             client — Claude Code, DeepSeek Harness, Cursor — and runs the scripts they
+             send on the real Blender engine in the process above. -->
+        <service
+            android:name=".mcp.McpService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
