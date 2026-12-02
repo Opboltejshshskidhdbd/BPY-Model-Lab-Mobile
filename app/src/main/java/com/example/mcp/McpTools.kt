@@ -119,6 +119,10 @@ class McpTools(private val context: Context) {
         if (!McpState.running.compareAndSet(false, true)) {
             return textResult("A script is already running on this phone. Wait for it to finish, then try again.", isError = true)
         }
+        // The guard window is declared out here because a finally block cannot see a
+        // variable declared inside its try. It has to be reachable when the run ends,
+        // however it ends, or the one-pixel window would be left on the screen.
+        var guard: android.view.View? = null
         try {
             // The engine is an Activity in another process, and Android refuses to start
             // an activity for an app that is in the background. A one-pixel window on the
@@ -128,7 +132,7 @@ class McpTools(private val context: Context) {
             //
             // The app is also brought forward when it can be, which is nicer to watch:
             // the model being built appears on the phone.
-            val guard = showGuard()
+            guard = showGuard()
             NativeBlenderEngine.foregroundApp(context)
             Thread.sleep(500)
 
