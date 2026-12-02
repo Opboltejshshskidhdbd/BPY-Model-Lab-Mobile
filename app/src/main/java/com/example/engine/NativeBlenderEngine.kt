@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.PowerManager
 import android.util.Base64
 import com.example.MainActivity
 import com.example.data.model.ExecutionResult
@@ -17,6 +18,7 @@ object NativeBlenderEngine {
 
     private const val ENGINE_ACTIVITY_CLASS = "org.blender.blender.EngineActivity"
     private const val PROCESS_NAME_SUFFIX = ":engine"
+    private const val ENGINE_WAKE_LOCK_TAG = "engine"
 
     fun isAvailable(context: Context): Boolean {
         // 1. Must be arm64-v8a device
@@ -131,6 +133,30 @@ object NativeBlenderEngine {
         // rather than have the app decide what they wanted; the Stop button is always
         // there for a run that is going the wrong way.
         val timeoutMs = 600_000L
+
+        // ---- keep the machine awake for the length of the run ------------------
+        //
+        // The engine is a process of its own. When the screen goes off, or the app is
+        // put down, Android treats that process as a background one: the device goes
+        // idle, the processor is suspended, and the engine is killed within a second or
+        // two — which showed up as "the engine exited unexpectedly", with nothing
+        // written and no way to tell why.
+        //
+        // A wake lock stops the processor from being suspended, and a foreground service
+        // stops the app's own process from being treated as a cacheable one. The service
+        // alone is not enough, because it lives in the app's process and the engine does
+        // not; only the wake lock reaches the engine.
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val wakeLock = powerManager?.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "bpy:engine:$ENGINE_WAKE_LOCK_TAG"
+        )?.apply {
+            setReferenceCounted(false)
+            acquire(timeoutMs + 60_000L)
+        }
+        EngineRunService.start(context)
+
+        try {
 
         if (isFirstRun) {
             onProgress("First-time engine setup, please wait (extracting runtime)...")
@@ -294,6 +320,12 @@ object NativeBlenderEngine {
                 logs = logs,
                 errorMessage = parseErr
             )
+        }
+        } finally {
+            // The lock and the service belong to the run, not to the app. Every exit from
+            // the run passes through here, including the ones that leave early.
+            wakeLock?.release()
+            EngineRunService.stop(context)
         }
     }
 

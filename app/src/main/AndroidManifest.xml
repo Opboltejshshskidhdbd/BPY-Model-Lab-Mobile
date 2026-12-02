@@ -9,6 +9,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- A run has to survive the screen going off. Without a wake lock the processor is
+         suspended when the device goes idle, and the engine's own process is killed
+         within a second or two. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <uses-feature
         android:name="android.hardware.vulkan.version"
@@ -63,6 +67,13 @@
              send on the real Blender engine in the process above. -->
         <service
             android:name=".mcp.McpService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Holds the app in the foreground while a script runs, so a run survives the
+             screen going off. -->
+        <service
+            android:name=".engine.EngineRunService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
