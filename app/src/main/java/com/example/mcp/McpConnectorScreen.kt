@@ -30,6 +30,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -94,6 +95,23 @@ fun McpConnectorScreen(
     var tokenVisible by remember { mutableStateOf(false) }
     var probe by remember { mutableStateOf<String?>(null) }
 
+    // The battery setting is checked every time the screen comes back, not once. A user can
+    // turn the exemption off by accident, and the connector has to say so again the moment
+    // they come back rather than only when the app starts.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var backgroundUnrestricted by remember {
+        mutableStateOf(BackgroundAccess.isUnrestricted(context))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                backgroundUnrestricted = BackgroundAccess.isUnrestricted(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     // The token is state, not a remembered constant, so making a new one updates what the
     // screen shows and what the snippets below copy.
     var token by remember { mutableStateOf(McpService.token(context)) }
@@ -155,6 +173,51 @@ fun McpConnectorScreen(
             )
 
             Spacer(Modifier.height(20.dp))
+
+            // ---- the background warning ---------------------------------------
+            // This is the one thing that stops the connector working, and it is invisible
+            // until a script dies halfway through. So it is said plainly, with the one
+            // tap that fixes it.
+            if (!backgroundUnrestricted) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = PanelRaised,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, WarningAmber),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            "Background access is restricted",
+                            color = WarningAmber,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = SpaceGroteskFontFamily
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            BackgroundAccess.explanation(),
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        MachineButton(
+                            text = "Allow background access",
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(BackgroundAccess.requestIntent(context))
+                                }.onFailure {
+                                    runCatching {
+                                        context.startActivity(BackgroundAccess.listIntent(context))
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
 
             // ---- the switch -------------------------------------------------
             Surface(

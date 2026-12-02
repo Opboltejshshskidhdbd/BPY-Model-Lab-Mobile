@@ -1,8 +1,6 @@
 package com.example.mcp
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
@@ -17,7 +15,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -132,7 +129,28 @@ class McpTools(private val context: Context) {
             Thread.sleep(800)
 
             val result = runBlocking { NativeBlenderEngine.execute(context, script) }
-            McpState.lastResult = result
+            // A run that dies at once, with nothing written, is almost always the phone
+            // killing the app's background work rather than the script being wrong. The
+            // message says so, because "the engine exited unexpectedly" tells a caller
+            // nothing and sends it looking for a bug in its own script.
+            if (!result.success && result.errorMessage?.contains("exited unexpectedly") == true) {
+                return if (!BackgroundAccess.isUnrestricted(context)) {
+                    textResult(
+                        BackgroundAccess.explanation() +
+                            "\n\nOpen the BPy connector tab on the phone and tap " +
+                            "\"Allow background access\".",
+                        isError = true
+                    )
+                } else {
+                    textResult(
+                        "The engine stopped before the script began. This phone is set to " +
+                            "Optimised battery usage; if the app was in the background when " +
+                            "the call arrived, that is what killed it. Put the app on screen " +
+                            "and try again, or set Background usage to Unrestricted.",
+                        isError = true
+                    )
+                }
+            }
             if (args.has("title")) {
                 val title = args.optString("title", "From connector")
                 runBlocking {
@@ -245,6 +263,11 @@ class McpTools(private val context: Context) {
             }
             append("engine process alive: ")
             append(NativeBlenderEngine.isEngineProcessAlive(context)).append('\n')
+            append("background access unrestricted: ")
+            append(BackgroundAccess.isUnrestricted(context)).append('\n')
+            if (!BackgroundAccess.isUnrestricted(context)) {
+                append("  (Optimised battery usage lets Android kill a background run.)\n")
+            }
             append("last crash: ")
             append(
                 if (crashFile.exists() && crashFile.length() > 0) {
@@ -273,8 +296,7 @@ class McpTools(private val context: Context) {
         File(files, "blender_args.txt").delete()
         // The engine's own out directory holds the results of previous runs; they are gone
         // with the runtime, so the app's "last model" no longer points at a real file.
-        McpState.lastModelPath = null
-        McpState.lastResult = null
+        McpState.publish(null, null)
         return textResult(buildString {
             if (removed || !runtime.exists()) {
                 append("The unpacked runtime was thrown away.\n")
@@ -287,7 +309,11 @@ class McpTools(private val context: Context) {
     }
 
     private fun resultText(result: ExecutionResult): JSONObject {
-        McpState.lastModelPath = result.glbFilePath
+        // The model is put where the app's viewport looks for it, so a model built by the
+        // connector appears in the app like any other. The engine writes to its own out
+        // directory; the viewer reads from the cache.
+        val modelPath = result.glbFilePath ?: writeModelToCache(result.glbBase64)
+        McpState.publish(result, modelPath)
         val text = buildString {
             if (result.success) {
                 append("Model built successfully.\n")
@@ -310,30 +336,41 @@ class McpTools(private val context: Context) {
     // A screenshot of the viewport, so an agent can see what it made
     // -------------------------------------------------------------------------
 
+    /**
+     * A picture of what the viewport is showing.
+     *
+     * The picture is taken from the renderer's own canvas rather than from the WebView.
+     * Drawing a WebView gives an empty image whenever the app is not on screen, because
+     * the surface has not been rendered; the canvas keeps the last frame it drew, so this
+     * works with the phone in a pocket — which is when a connector is most often used.
+     */
     private fun screenshot(): JSONObject {
         val view = McpState.webView
-            ?: return textResult("No viewport is open. The app has to be on screen for a screenshot.", isError = true)
+            ?: return textResult("No viewport is open yet.", isError = true)
         val latch = CountDownLatch(1)
-        var encoded: String? = null
+        var dataUrl: String? = null
         Handler(Looper.getMainLooper()).post {
             try {
-                val bitmap = Bitmap.createBitmap(
-                    view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888
-                )
-                view.draw(Canvas(bitmap))
-                val stream = ByteArrayOutputStream()
-                bitmap.compress(Bitmap.CompressFormat.PNG, 85, stream)
-                encoded = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
+                view.evaluateJavascript(
+                    "(function(){var c=document.querySelector('canvas');" +
+                        "return c?c.toDataURL('image/png'):'';})();"
+                ) { value ->
+                    dataUrl = value?.trim('"')?.takeIf { it.startsWith("data:image/png") }
+                    latch.countDown()
+                }
             } catch (_: Throwable) {
-            } finally {
                 latch.countDown()
             }
         }
-        latch.await(8, TimeUnit.SECONDS)
-        val data = encoded
-            ?: return textResult("The viewport could not be captured. Is the app on screen?", isError = true)
+        latch.await(10, TimeUnit.SECONDS)
+        val url = dataUrl
+            ?: return textResult(
+                "The viewport has not rendered anything yet. Run a script first.",
+                isError = true
+            )
+        val encoded = url.substringAfter("base64,", "")
         return JSONObject().put("content", JSONArray().put(
-            JSONObject().put("type", "image").put("data", data).put("mimeType", "image/png")
+            JSONObject().put("type", "image").put("data", encoded).put("mimeType", "image/png")
         ))
     }
 
@@ -406,6 +443,31 @@ class McpTools(private val context: Context) {
         append("- lerp(a, b, t), clamp(x, lo=0.0, hi=1.0)\n\n")
         append("## How to build good geometry\n\n")
         append(BpyKnowledge.select(""))
+    }
+
+    /**
+     * Writes a model into the place the app's viewport reads from.
+     *
+     * The engine keeps its output in its own directory, and the viewer reads from the
+     * cache. A model built by the connector is a real model, so it belongs in the cache
+     * with the others — which is also what puts it on the phone's screen.
+     */
+    private fun writeModelToCache(glbBase64: String?): String? {
+        val b64 = glbBase64 ?: return null
+        return try {
+            val payload = if (b64.startsWith("data:")) b64.substringAfter(',') else b64
+            val bytes = android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
+            val dir = File(context.cacheDir, "viewer").apply { mkdirs() }
+            val file = File(dir, "model_${System.currentTimeMillis()}.glb")
+            file.writeBytes(bytes)
+            dir.listFiles { f -> f.name.startsWith("model_") && f.name.endsWith(".glb") }
+                ?.sortedByDescending { it.lastModified() }
+                ?.drop(3)
+                ?.forEach { it.delete() }
+            file.absolutePath
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun textResult(text: String, isError: Boolean = false): JSONObject =

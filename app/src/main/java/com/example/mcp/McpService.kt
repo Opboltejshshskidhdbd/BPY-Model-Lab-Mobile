@@ -119,8 +119,12 @@ class McpService : Service() {
     private fun startForegroundWithNotification() {
         val address = _url.value
         val name = _mdnsUrl.value
+        val restricted = !BackgroundAccess.isUnrestricted(this)
         val note = when {
             address == null -> "Starting the connector…"
+            restricted -> "Listening at\n${name ?: address}\n\nBackground access is restricted: " +
+                "a script that runs while this phone is idle may be stopped. Open the app and " +
+                "tap Allow background access."
             name != null -> "Clients on this network can reach this phone at\n$name\n$address"
             address.contains("127.0.0.1") ->
                 "Listening on this phone only.\n$address\nConnect to Wi-Fi for an address other devices can reach."
@@ -131,7 +135,7 @@ class McpService : Service() {
             // one. The whole picture would shrink to a smudge at twenty-four pixels.
             .setSmallIcon(R.drawable.ic_notification_mark)
             .setContentTitle("BPy connector is on")
-            .setContentText(name ?: address ?: "Starting…")
+            .setContentText(if (restricted) "Background access is restricted" else (name ?: address ?: "Starting…"))
             .setStyle(NotificationCompat.BigTextStyle().bigText(note))
             .setOngoing(true)
             .addAction(0, "Stop", PendingIntent.getService(

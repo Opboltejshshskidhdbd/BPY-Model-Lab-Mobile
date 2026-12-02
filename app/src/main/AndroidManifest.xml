@@ -13,6 +13,9 @@
          suspended when the device goes idle, and the engine's own process is killed
          within a second or two. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Lets the app ask for the one setting a background run needs. The request is shown
+         as a system dialog with a single button, and the user decides. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <uses-feature
         android:name="android.hardware.vulkan.version"

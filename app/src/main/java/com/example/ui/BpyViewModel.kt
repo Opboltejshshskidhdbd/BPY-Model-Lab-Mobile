@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Dispatchers
@@ -313,6 +314,31 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
      * slow to open, which was the worst thing about the whole flow: the user wants to see
      * the app, and the model can arrive a second later.
      */
+    /**
+     * A model built by the connector belongs in the viewport like any other.
+     *
+     * The connector runs the engine without going through this view model, so the result
+     * would otherwise stop at the connector and the phone's screen would keep showing the
+     * old model. Watching the connector's model means a desktop agent can build something
+     * and see it appear on the phone.
+     */
+    init {
+        viewModelScope.launch {
+            com.example.mcp.McpState.lastModelPath.collect { path ->
+                if (path == null) return@collect
+                val file = File(path)
+                if (!file.exists() || file.length() == 0L) return@collect
+                _renderedResult.value = ExecutionResult(
+                    success = true,
+                    glbFilePath = path,
+                    vertexCount = com.example.mcp.McpState.lastResult.value?.vertexCount ?: 0,
+                    faceCount = com.example.mcp.McpState.lastResult.value?.faceCount ?: 0,
+                    executionTimeMs = com.example.mcp.McpState.lastResult.value?.executionTimeMs ?: 0
+                )
+            }
+        }
+    }
+
     private fun restoreLastModel() {
         viewModelScope.launch {
             // Let the first frame paint before the model is read.
@@ -609,8 +635,7 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         _runSequence.value = _runSequence.value + 1
         // The connector reports the last run to outside callers and serves the model as a
         // resource, so both have to be published the moment a run finishes.
-        com.example.mcp.McpState.lastResult = finished
-        com.example.mcp.McpState.lastModelPath = finished.glbFilePath
+        com.example.mcp.McpState.publish(finished, finished.glbFilePath)
         // The viewport keeps the last good model: only a successful, renderable run replaces it.
         if (finished.success && (finished.glbBase64 != null || finished.meshJson != null)) {
             _renderedResult.value = finished
