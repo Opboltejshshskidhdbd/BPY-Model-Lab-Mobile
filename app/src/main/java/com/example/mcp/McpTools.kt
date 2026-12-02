@@ -172,6 +172,9 @@ class McpTools(private val context: Context) {
             }
             if (result.errorMessage?.contains("could not be started in the background") == true) {
                 return textResult(
+                    "Overlay guard window: " +
+                        (if (guard != null) "shown" else "NOT shown (overlay permission granted: ${canDrawOverlays()})") +
+                        ".\n\n" +
                     "The phone would not let the app open the engine while it was in the " +
                         "background.\n\nOpen BPy Model Lab on the phone once — the run starts " +
                         "as soon as it is on screen. On some phones this is a separate " +
@@ -298,6 +301,10 @@ class McpTools(private val context: Context) {
             if (!BackgroundAccess.isUnrestricted(context)) {
                 append("  (Optimised battery usage lets Android kill a background run.)\n")
             }
+            append("display over other apps allowed: ")
+            append(canDrawOverlays()).append('\n')
+            append("app on screen right now: ")
+            append(McpState.appInForeground.get()).append('\n')
             append("last crash: ")
             append(
                 if (crashFile.exists() && crashFile.length() > 0) {
@@ -539,37 +546,69 @@ class McpTools(private val context: Context) {
      */
     private fun showGuard(): android.view.View? {
         if (!canDrawOverlays()) return null
-        return try {
-            val manager = context.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager
-                ?: return null
-            val view = android.view.View(context)
-            view.setBackgroundColor(0x00000000)
-            val type = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION")
-                android.view.WindowManager.LayoutParams.TYPE_PHONE
+        var shown: android.view.View? = null
+        // WindowManager.addView needs a thread with a looper. A tool call arrives on a
+        // worker thread from the server's pool, and that thread has none: the old code
+        // threw here, the catch swallowed it, and the guard window was never on screen,
+        // even with "Display over other apps" switched on. So the window is added on the
+        // main thread, and a failure is logged instead of hidden.
+        onMainThread {
+            try {
+                val manager = context.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager
+                    ?: return@onMainThread
+                val view = android.view.View(context)
+                view.setBackgroundColor(0x00000000)
+                val type = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                } else {
+                    @Suppress("DEPRECATION")
+                    android.view.WindowManager.LayoutParams.TYPE_PHONE
+                }
+                val params = android.view.WindowManager.LayoutParams(
+                    1, 1, type,
+                    android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                    android.graphics.PixelFormat.TRANSLUCENT
+                )
+                manager.addView(view, params)
+                shown = view
+            } catch (t: Throwable) {
+                android.util.Log.e("McpTools", "Could not show the guard window", t)
             }
-            val params = android.view.WindowManager.LayoutParams(
-                1, 1, type,
-                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-                android.graphics.PixelFormat.TRANSLUCENT
-            )
-            manager.addView(view, params)
-            view
-        } catch (_: Throwable) {
-            null
         }
+        // The window only becomes visible on the next frame, and the engine must not be
+        // started before that.
+        if (shown != null) Thread.sleep(300)
+        return shown
     }
 
     private fun hideGuard(view: android.view.View?) {
         if (view == null) return
-        try {
-            val manager = context.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager
-            manager?.removeView(view)
-        } catch (_: Throwable) {
+        onMainThread {
+            try {
+                val manager = context.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager
+                manager?.removeView(view)
+            } catch (t: Throwable) {
+                android.util.Log.w("McpTools", "Could not remove the guard window", t)
+            }
         }
+    }
+
+    /** Runs [block] on the main thread and waits for it, or just runs it if already there. */
+    private fun onMainThread(timeoutMs: Long = 3_000L, block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+            return
+        }
+        val done = CountDownLatch(1)
+        Handler(Looper.getMainLooper()).post {
+            try {
+                block()
+            } finally {
+                done.countDown()
+            }
+        }
+        done.await(timeoutMs, TimeUnit.MILLISECONDS)
     }
 
     /** Whether the user has let the app draw over other apps. */
