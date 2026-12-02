@@ -91,6 +91,10 @@ jobs:
         with:
           files: app/build/outputs/apk/debug/*.apk
           name: Release ${{ github.ref_name }}
+          # The notes live in the repository, so a release never ships with an empty
+          # description: the file is written before the tag is pushed, and the release
+          # picks it up.
+          body_path: .impeccable/RELEASE_NOTES.md
           draft: false
           prerelease: false
         env:

@@ -93,12 +93,12 @@ class McpService : Service() {
                 _mdnsUrl.value = null
             }
 
-            override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
+            override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
                 _mdnsUrl.value = null
             }
 
-            override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
-                _mdnsUrl.value = "http://${MDNS_SERVICE_NAME}.local:$port/mcp"
+            override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
+                _mdnsUrl.value = null
             }
         }
         registration = listener

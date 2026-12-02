@@ -16,8 +16,10 @@ android {
     applicationId = "com.aistudio.bpymodellab.xrqz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    // The version the app reports has to match the release tag. It sat at 1.0 while the
+    // releases were tagged 1.5.2, so the APK on a phone claimed to be an old build.
+    versionCode = 152
+    versionName = "1.5.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     ndk {

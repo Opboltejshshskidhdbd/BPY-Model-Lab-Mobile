@@ -217,13 +217,17 @@ fun McpConnectorScreen(
                 )
             }
 
-            if (mdnsUrl != null && url != null && url != mdnsUrl) {
+            // The address is copied into a local before it is used. A delegated property
+            // cannot be smart-cast, so `url != null` would not make the compiler treat it
+            // as a String inside the branch.
+            val currentUrl = url
+            if (mdnsUrl != null && currentUrl != null && currentUrl != mdnsUrl) {
                 Spacer(Modifier.height(8.dp))
                 MachineField(
                     label = "THIS RUN'S ADDRESS",
-                    value = url,
+                    value = currentUrl,
                     monospace = true,
-                    onCopy = { clipboard.setText(AnnotatedString(url)) }
+                    onCopy = { clipboard.setText(AnnotatedString(currentUrl)) }
                 )
             }
 
