@@ -7,6 +7,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -27,6 +29,8 @@ import java.util.UUID
 class McpService : Service() {
 
     private var server: McpServer? = null
+    private var nsdManager: NsdManager? = null
+    private var registration: NsdManager.RegistrationListener? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -43,8 +47,11 @@ class McpService : Service() {
             if (created.start()) {
                 server = created
                 _url.value = created.localUrl()
+                _running.value = true
+                publishOverMdns(created.port)
                 startForegroundWithNotification()
             } else {
+                _running.value = false
                 stopSelf()
             }
         }
@@ -52,23 +59,80 @@ class McpService : Service() {
     }
 
     override fun onDestroy() {
+        unpublishOverMdns()
         server?.stop()
         server = null
         _url.value = null
+        _mdnsUrl.value = null
+        _running.value = false
         super.onDestroy()
     }
 
+    /**
+     * Announces this phone on the network under a name instead of an address.
+     *
+     * An address changes every time the phone joins a different network, and a client
+     * that has to be reconfigured each time is a connector nobody keeps. A name does not
+     * change: `bpy-model-lab.local` resolves to whichever address the phone has right
+     * now, so the configuration in a desktop client is written once.
+     */
+    private fun publishOverMdns(port: Int) {
+        val manager = getSystemService(NsdManager::class.java) ?: return
+        nsdManager = manager
+        val info = NsdServiceInfo().apply {
+            serviceName = MDNS_SERVICE_NAME
+            serviceType = MDNS_SERVICE_TYPE
+            setPort(port)
+        }
+        val listener = object : NsdManager.RegistrationListener {
+            override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
+                _mdnsUrl.value = "http://${MDNS_SERVICE_NAME}.local:$port/mcp"
+            }
+
+            override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                _mdnsUrl.value = null
+            }
+
+            override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
+                _mdnsUrl.value = null
+            }
+
+            override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
+                _mdnsUrl.value = "http://${MDNS_SERVICE_NAME}.local:$port/mcp"
+            }
+        }
+        registration = listener
+        try {
+            manager.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+        } catch (_: Throwable) {
+            _mdnsUrl.value = null
+        }
+    }
+
+    private fun unpublishOverMdns() {
+        val listener = registration ?: return
+        registration = null
+        runCatching { nsdManager?.unregisterService(listener) }
+        nsdManager = null
+    }
+
     private fun startForegroundWithNotification() {
+        val address = _url.value
+        val name = _mdnsUrl.value
+        val note = when {
+            address == null -> "Starting the connector…"
+            name != null -> "Clients on this network can reach this phone at\n$name\n$address"
+            address.contains("127.0.0.1") ->
+                "Listening on this phone only.\n$address\nConnect to Wi-Fi for an address other devices can reach."
+            else -> "Any MCP client on this network can reach this phone at\n$address"
+        }
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             // A notification icon is a silhouette, so the artwork's own shape is the right
             // one. The whole picture would shrink to a smudge at twenty-four pixels.
             .setSmallIcon(R.drawable.ic_notification_mark)
             .setContentTitle("BPy connector is on")
-            .setContentText(_url.value ?: "Starting…")
-            .setStyle(NotificationCompat.BigTextStyle().bigText(
-                _url.value?.let { "Any MCP client on this Wi-Fi can reach this phone at\n$it" }
-                    ?: "Starting the connector…"
-            ))
+            .setContentText(name ?: address ?: "Starting…")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(note))
             .setOngoing(true)
             .addAction(0, "Stop", PendingIntent.getService(
                 this, 1,
@@ -100,9 +164,38 @@ class McpService : Service() {
         const val ACTION_START = "com.example.mcp.START"
         const val ACTION_STOP = "com.example.mcp.STOP"
 
+        /**
+         * The name this phone answers to on the network.
+         *
+         * No spaces and no capitals: every operating system's resolver accepts
+         * `something.local` without being taught to find anything else.
+         */
+        const val MDNS_SERVICE_NAME = "bpy-model-lab"
+        private const val MDNS_SERVICE_TYPE = "_bpy._tcp."
+
         private val _url = MutableStateFlow<String?>(null)
         /** The address to paste into a client, or null while the connector is off. */
         val url: StateFlow<String?> = _url.asStateFlow()
+
+        private val _running = MutableStateFlow(false)
+        /**
+         * Whether the server is actually listening.
+         *
+         * This is kept apart from the address on purpose. The switch used to read the
+         * address, so a phone with no Wi-Fi — a tunnel address, or none at all — showed
+         * the connector as off while it was up and answering, which is the worst possible
+         * answer: the switch says off, and the server says yes.
+         */
+        val running: StateFlow<Boolean> = _running.asStateFlow()
+
+        private val _mdnsUrl = MutableStateFlow<String?>(null)
+        /**
+         * The address to give a client, when the network can resolve the name.
+         *
+         * This is the one worth writing into a client: it does not change when the phone
+         * joins another network.
+         */
+        val mdnsUrl: StateFlow<String?> = _mdnsUrl.asStateFlow()
 
         /** The bearer token every client must send. Created once and kept on this phone. */
         fun token(context: Context): String {

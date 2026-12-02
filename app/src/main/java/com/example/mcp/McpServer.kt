@@ -75,11 +75,25 @@ class McpServer(
         serverSocket = null
     }
 
-    /** The URL a client on the same Wi-Fi should point at, e.g. `http://192.168.1.7:8765/mcp`. */
-    fun localUrl(): String? {
-        val ip = lanAddress() ?: return null
-        return "http://${ip.hostAddress}:$port/mcp"
+    /**
+     * The URL to hand a client.
+     *
+     * A phone on Wi-Fi gets its LAN address; a phone with no Wi-Fi gets localhost, and
+     * the settings screen says so. This must never come back empty while the server is
+     * listening, because the settings screen reads "off" from an empty address, and a
+     * server that is up with nothing to show for it is worse than one that is off.
+     */
+    fun localUrl(): String {
+        val ip = address()
+        return if (ip != null) {
+            "http://${ip.hostAddress}:$port/mcp"
+        } else {
+            "http://127.0.0.1:$port/mcp"
+        }
     }
+
+    /** True when the address is a real network one rather than this phone alone. */
+    fun isReachableFromOtherDevices(): Boolean = address() != null
 
     private fun acceptLoop() {
         val socket = serverSocket ?: return
@@ -272,19 +286,29 @@ class McpServer(
         const val SERVER_VERSION = "1.3.0"
         const val PROTOCOL_VERSION = "2025-11-25"
 
-        /** The phone's Wi-Fi address, so the settings screen can show the URL to copy. */
-        fun lanAddress(): InetAddress? {
-            return try {
-                // java.util.Collections.list is used rather than an extension on Enumeration,
-                // so this compiles on every Kotlin version rather than on the ones that
-                // happen to ship that extension.
+        /**
+         * The phone's address on the network.
+         *
+         * A Wi-Fi address is preferred because that is the normal case and the address
+         * other devices can actually reach. When there is no Wi-Fi, a tunnel address —
+         * a VPN, or a hotspot — is used instead: peers on that network can reach it, and
+         * showing it is more useful than showing nothing.
+         */
+        fun address(): InetAddress? {
+            val candidates = try {
+                // java.util.Collections.list is used rather than an extension on
+                // Enumeration, so this compiles on every Kotlin version.
                 java.util.Collections.list(NetworkInterface.getNetworkInterfaces())
                     .filter { it.isUp && !it.isLoopback }
                     .flatMap { java.util.Collections.list(it.inetAddresses) }
-                    .firstOrNull { it is Inet4Address && !it.isLoopbackAddress && it.isSiteLocalAddress }
+                    .filter { it is Inet4Address && !it.isLoopbackAddress }
             } catch (_: Throwable) {
-                null
+                emptyList()
             }
+            return candidates.firstOrNull { it.isSiteLocalAddress } ?: candidates.firstOrNull()
         }
+
+        /** The phone's Wi-Fi address, so the settings screen can show the URL to copy. */
+        fun lanAddress(): InetAddress? = address()
     }
 }

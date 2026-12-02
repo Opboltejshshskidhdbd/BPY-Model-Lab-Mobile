@@ -70,6 +70,7 @@ class McpTools(private val context: Context) {
         )))
         .put(tool("bpy_get_status", "Whether the engine is available, whether a run is in progress, and what the last run produced.", schema()))
         .put(tool("bpy_diagnostics", "Report the engine's own state on this phone: whether its runtime is unpacked, whether the native libraries were extracted to disk, what the last crash said, and whether the engine process is running. Use this when a run will not start.", schema()))
+        .put(tool("bpy_repair_runtime", "Throw away the unpacked Blender runtime on this phone so the next run unpacks it again from scratch. Use when diagnostics show the runtime present but every run still dies at once — that is what an interrupted first-run extraction looks like. The next run takes two to three minutes.", schema()))
         .put(tool("bpy_get_viewport", "A PNG screenshot of the app's current 3D viewport, so you can see the model you just made. Only works while the app is on screen.", schema()))
 
     private fun tool(name: String, description: String, inputSchema: JSONObject) = JSONObject()
@@ -96,6 +97,7 @@ class McpTools(private val context: Context) {
         "bpy_save_script" -> saveScript(args)
         "bpy_get_status" -> textResult(statusText())
         "bpy_diagnostics" -> textResult(diagnostics())
+        "bpy_repair_runtime" -> repairRuntime()
         "bpy_get_viewport" -> screenshot()
         else -> textResult("Unknown tool: $name", isError = true)
     }
@@ -252,6 +254,36 @@ class McpTools(private val context: Context) {
                 }
             )
         }
+    }
+
+    /**
+     * Throws away the unpacked Blender runtime.
+     *
+     * The runtime is unpacked on the engine's first run. If that first run was interrupted
+     * — the app was killed, the phone rebooted mid-extraction — the marker that says the
+     * runtime is there still exists, but the Python inside it is only partly written, and
+     * Blender then exits at once with nothing said. Deleting the whole thing and removing
+     * the marker makes the engine unpack it again from scratch, which is the one thing
+     * that reliably puts a broken extraction right.
+     */
+    private fun repairRuntime(): JSONObject {
+        val files = context.filesDir
+        val runtime = File(files, "blender")
+        val removed = if (runtime.exists()) runtime.deleteRecursively() else false
+        File(files, "blender_args.txt").delete()
+        // The engine's own out directory holds the results of previous runs; they are gone
+        // with the runtime, so the app's "last model" no longer points at a real file.
+        McpState.lastModelPath = null
+        McpState.lastResult = null
+        return textResult(buildString {
+            if (removed || !runtime.exists()) {
+                append("The unpacked runtime was thrown away.\n")
+                append("The next run unpacks it again from the 69MB archive in the app — that takes two to three minutes and reports its progress in the app.\n")
+                append("Run the script again afterwards, and expect the first one to be slow.")
+            } else {
+                append("The runtime directory could not be removed. Check that the app is not running a script.")
+            }
+        })
     }
 
     private fun resultText(result: ExecutionResult): JSONObject {

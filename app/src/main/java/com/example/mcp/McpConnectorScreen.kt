@@ -21,12 +21,14 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -42,6 +44,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.BlenderOrange
 import com.example.ui.theme.HairlineUmber
 import com.example.ui.theme.ObsidianGround
 import com.example.ui.theme.PanelRaised
@@ -80,6 +83,14 @@ fun McpConnectorScreen(
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val url by McpService.url.collectAsState()
+    // The switch reads whether the server is listening, not whether it has an address to
+    // show. A phone with no Wi-Fi still runs the connector, and a switch that says off
+    // while the server is answering is worse than no switch at all.
+    val running by McpService.running.collectAsState()
+    // The name is the address worth writing down. An IP changes with every network the
+    // phone joins; this does not.
+    val mdnsUrl by McpService.mdnsUrl.collectAsState()
+    var confirmingNewToken by remember { mutableStateOf(false) }
     var tokenVisible by remember { mutableStateOf(false) }
     var probe by remember { mutableStateOf<String?>(null) }
 
@@ -159,14 +170,19 @@ fun McpConnectorScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Accept connections", color = TextPrimary, fontSize = 13.sp)
                         Text(
-                            if (url != null) "Listening. Leave the phone on to keep it reachable."
-                            else "Off. Nothing can reach this phone while it is off.",
+                            when {
+                                !running -> "Off. Nothing can reach this phone while it is off."
+                                url == null -> "Listening, but there is no address yet."
+                                url!!.contains("127.0.0.1") ->
+                                    "Listening on this phone only. Connect to Wi-Fi for an address other devices can reach."
+                                else -> "Listening. Leave the phone on to keep it reachable."
+                            },
                             color = TextMuted,
                             fontSize = 11.sp
                         )
                     }
                     Switch(
-                        checked = url != null,
+                        checked = running,
                         onCheckedChange = { on ->
                             if (on) McpService.start(context) else McpService.stop(context)
                         },
@@ -178,13 +194,38 @@ fun McpConnectorScreen(
             Spacer(Modifier.height(12.dp))
 
             // ---- the address -------------------------------------------------
+            // The name comes first. A client configured with it keeps working when the
+            // phone joins another network; one configured with an IP has to be changed.
             MachineField(
-                label = "ADDRESS",
-                value = url ?: "off",
+                label = "ADDRESS (USE THIS)",
+                value = mdnsUrl ?: url ?: if (running) "starting…" else "off",
                 monospace = true,
-                onCopy = { url?.let { clipboard.setText(AnnotatedString(it)) } },
-                copyEnabled = url != null
+                onCopy = {
+                    (mdnsUrl ?: url)?.let { clipboard.setText(AnnotatedString(it)) }
+                },
+                copyEnabled = mdnsUrl != null || url != null
             )
+
+            if (mdnsUrl == null && running) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "The name is not available on this network yet. The address below still " +
+                        "works, but it changes when the phone joins another network.",
+                    color = WarningAmber,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp
+                )
+            }
+
+            if (mdnsUrl != null && url != null && url != mdnsUrl) {
+                Spacer(Modifier.height(8.dp))
+                MachineField(
+                    label = "THIS RUN'S ADDRESS",
+                    value = url,
+                    monospace = true,
+                    onCopy = { clipboard.setText(AnnotatedString(url)) }
+                )
+            }
 
             Spacer(Modifier.height(10.dp))
 
@@ -213,12 +254,7 @@ fun McpConnectorScreen(
             ) {
                 MachineButton(
                     text = "New token",
-                    onClick = {
-                        token = McpService.regenerateToken(context)
-                        scope.launch {
-                            probe = "A new token was made. Update it in every client you use."
-                        }
-                    },
+                    onClick = { confirmingNewToken = true },
                     modifier = Modifier.weight(1f)
                 )
                 MachineButton(
@@ -266,10 +302,14 @@ fun McpConnectorScreen(
             )
             Spacer(Modifier.height(8.dp))
 
+            // The snippets carry the name when there is one, because a client configured
+            // with a name keeps working when the phone changes network.
+            val snippetUrl = mdnsUrl ?: url ?: "http://YOUR-PHONE-IP:8765/mcp"
+
             ConnectSnippet(
                 "Claude Code (terminal)",
                 """
-                claude mcp add bpy --transport http "${url ?: "http://YOUR-PHONE-IP:8765/mcp"}" \\
+                claude mcp add bpy --transport http "$snippetUrl" \\
                   --header "Authorization: Bearer $token"
                 """.trimIndent()
             )
@@ -281,7 +321,7 @@ fun McpConnectorScreen(
                   "mcpServers": {
                     "bpy": {
                       "type": "http",
-                      "url": "${url ?: "http://YOUR-PHONE-IP:8765/mcp"}",
+                      "url": "$snippetUrl",
                       "headers": { "Authorization": "Bearer $token" }
                     }
                   }
@@ -292,8 +332,9 @@ fun McpConnectorScreen(
             Spacer(Modifier.height(16.dp))
 
             Text(
-                "The address changes when the phone joins a different network. The token stays " +
-                    "the same until you make a new one. Anyone on this Wi-Fi who has the token can " +
+                "Use the name above, not the raw address: the name keeps working when the phone " +
+                    "joins another network, while the address changes. The token stays the same " +
+                    "until you make a new one. Anyone on this network who has the token can " +
                     "run code on this phone, so keep it to yourself.",
                 color = TextMuted,
                 fontSize = 11.sp,
@@ -302,6 +343,48 @@ fun McpConnectorScreen(
 
             Spacer(Modifier.height(32.dp))
         }
+    }
+
+    // A new token cuts every client off at once, and the old one is gone for good. That
+    // is worth one confirmation, because the cost of doing it by accident is a phone
+    // that silently stops answering.
+    if (confirmingNewToken) {
+        AlertDialog(
+            onDismissRequest = { confirmingNewToken = false },
+            containerColor = PanelCharcoal,
+            title = {
+                Text(
+                    "Make a new token?",
+                    color = TextPrimary,
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    "Every client using the current token will stop working immediately — " +
+                        "Claude Code, Claude on the web, anything else you have connected. " +
+                        "The old token cannot be brought back.",
+                    color = TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmingNewToken = false
+                    token = McpService.regenerateToken(context)
+                    probe = "A new token was made. Update it in every client you use."
+                }) {
+                    Text("Make a new token", color = BlenderOrange, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingNewToken = false }) {
+                    Text("Keep the current one", color = TextSecondary)
+                }
+            }
+        )
     }
 }
 
