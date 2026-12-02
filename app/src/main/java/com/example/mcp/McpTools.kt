@@ -1,6 +1,7 @@
 package com.example.mcp
 
 import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
@@ -120,13 +121,16 @@ class McpTools(private val context: Context) {
         }
         try {
             // The engine is an Activity in another process, and Android refuses to start
-            // an activity for an app that is in the background. The connector is mostly
-            // used from a desktop while the phone lies on a table, so the app is brought
-            // forward first — which is also nice to watch, because the model being built
-            // appears on the phone.
+            // an activity for an app that is in the background. A one-pixel window on the
+            // screen makes the app one that has a visible window, which is the exemption
+            // the platform offers; without it the engine's process appears and is killed
+            // a moment later, and the run dies saying nothing.
+            //
+            // The app is also brought forward when it can be, which is nicer to watch:
+            // the model being built appears on the phone.
+            val guard = showGuard()
             NativeBlenderEngine.foregroundApp(context)
-            // Let the activity come up before the engine is asked to start.
-            Thread.sleep(800)
+            Thread.sleep(500)
 
             var result = runBlocking { NativeBlenderEngine.execute(context, script) }
 
@@ -136,7 +140,7 @@ class McpTools(private val context: Context) {
             // forward. So the run waits a little and tries again, which succeeds the
             // moment the app is on screen.
             if (result.errorMessage?.contains("could not be started in the background") == true) {
-                val opened = waitForTheAppToComeForward(WAIT_FOR_APP_MS)
+                val opened = runBlocking { waitForTheAppToComeForward(WAIT_FOR_APP_MS) }
                 result = if (opened) {
                     runBlocking { NativeBlenderEngine.execute(context, script) }
                 } else {
@@ -189,6 +193,7 @@ class McpTools(private val context: Context) {
             }
             return resultText(result)
         } finally {
+            hideGuard(guard)
             McpState.running.set(false)
         }
     }
@@ -515,6 +520,70 @@ class McpTools(private val context: Context) {
         }
         return false
     }
+
+    /**
+     * Puts a one-pixel window on the screen for as long as the run lasts.
+     *
+     * The engine is a NativeActivity, and Android does not let an app in the background
+     * open an activity: the attempt is refused silently, the engine's process appears and
+     * is killed a moment later, and the run dies saying nothing. The exemption the
+     * platform offers is an app that has a visible window.
+     *
+     * A window one pixel across is a visible window. It shows nothing, it takes no space,
+     * and while it is there the app is allowed to open the engine. It is the same trick
+     * the engine's own activity uses — translucent, a pixel wide, out of the recents.
+     *
+     * The screen still has to be on. Android allows no activity to start at all on a
+     * screen that is off; that is a rule of the platform, not something an app can
+     * work around.
+     */
+    private fun showGuard(): android.view.View? {
+        if (!canDrawOverlays()) return null
+        return try {
+            val manager = context.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager
+                ?: return null
+            val view = android.view.View(context)
+            view.setBackgroundColor(0x00000000)
+            val type = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                android.view.WindowManager.LayoutParams.TYPE_PHONE
+            }
+            val params = android.view.WindowManager.LayoutParams(
+                1, 1, type,
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                android.graphics.PixelFormat.TRANSLUCENT
+            )
+            manager.addView(view, params)
+            view
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun hideGuard(view: android.view.View?) {
+        if (view == null) return
+        try {
+            val manager = context.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager
+            manager?.removeView(view)
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** Whether the user has let the app draw over other apps. */
+    fun canDrawOverlays(): Boolean = try {
+        android.provider.Settings.canDrawOverlays(context)
+    } catch (_: Throwable) {
+        false
+    }
+
+    /** The screen that asks for it. */
+    fun overlaySettingsIntent(): Intent = Intent(
+        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+        android.net.Uri.parse("package:${context.packageName}")
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     private fun textResult(text: String, isError: Boolean = false): JSONObject =
         JSONObject().put("content", JSONArray().put(

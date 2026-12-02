@@ -16,6 +16,11 @@
     <!-- Lets the app ask for the one setting a background run needs. The request is shown
          as a system dialog with a single button, and the user decides. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Lets the app hold a one-pixel window while a script runs. Android only lets an app
+         in the background open an activity if the app has a visible window, and the engine
+         is an activity. The window shows nothing; it is what lets a run start without the
+         user opening the app first. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <uses-feature
         android:name="android.hardware.vulkan.version"

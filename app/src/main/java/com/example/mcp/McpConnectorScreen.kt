@@ -102,10 +102,26 @@ fun McpConnectorScreen(
     var backgroundUnrestricted by remember {
         mutableStateOf(BackgroundAccess.isUnrestricted(context))
     }
+    // Whether the app may draw over other apps, which is what lets a run start by
+    // itself while the app is in the background.
+    var overlayAllowed by remember {
+        mutableStateOf(
+            try {
+                android.provider.Settings.canDrawOverlays(context)
+            } catch (_: Throwable) {
+                false
+            }
+        )
+    }
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 backgroundUnrestricted = BackgroundAccess.isUnrestricted(context)
+                overlayAllowed = try {
+                    android.provider.Settings.canDrawOverlays(context)
+                } catch (_: Throwable) {
+                    false
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -210,6 +226,56 @@ fun McpConnectorScreen(
                                     runCatching {
                                         context.startActivity(BackgroundAccess.listIntent(context))
                                     }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+
+            // ---- the overlay permission ---------------------------------------
+            // With this, a run can start while the app is in the background: the app
+            // holds a one-pixel window, and Android then lets it open the engine.
+            // Without it, a background run needs the user to bring the app forward.
+            if (!overlayAllowed) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = PanelRaised,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            "Let a run start by itself",
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = SpaceGroteskFontFamily
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Allow the app to draw over other apps. A window one pixel wide " +
+                                "is enough for Android to let the app open the engine while " +
+                                "it is in the background, so a script from your desktop does " +
+                                "not need the app to be on screen. The screen itself still " +
+                                "has to be on.",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        MachineButton(
+                            text = "Allow display over other apps",
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                            android.net.Uri.parse("package:${context.packageName}")
+                                        )
+                                    )
                                 }
                             },
                             modifier = Modifier.fillMaxWidth()
