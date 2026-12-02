@@ -209,7 +209,7 @@ class McpTools(private val context: Context) {
     }
 
     private fun statusText(): String {
-        val last = McpState.lastResult
+        val last = McpState.lastResult.value
         return buildString {
             append("Engine available: ").append(NativeBlenderEngine.isAvailable(context)).append('\n')
             append("Run in progress: ").append(McpState.running.get()).append('\n')
@@ -222,7 +222,7 @@ class McpTools(private val context: Context) {
             } else {
                 append("Nothing has run yet in this session.\n")
             }
-            append("Model resource: ").append(if (McpState.lastModelPath != null) MODEL_URI else "none")
+            append("Model resource: ").append(if (McpState.lastModelPath.value != null) MODEL_URI else "none")
         }
     }
 
@@ -388,7 +388,7 @@ class McpTools(private val context: Context) {
         HELPERS_URI -> JSONArray().put(JSONObject().put("uri", uri)
             .put("mimeType", "text/markdown").put("text", helperReference()))
         MODEL_URI -> {
-            val path = McpState.lastModelPath
+            val path = McpState.lastModelPath.value
             val file = path?.let { File(it) }?.takeIf { it.exists() }
             if (file == null) {
                 JSONArray().put(JSONObject().put("uri", uri)
