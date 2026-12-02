@@ -29,3 +29,8 @@ Second Chat/
 # Python cache from the icon generator
 __pycache__/
 *.pyc
+
+# A scratch folder for reading an installed APK's dex files. It is a megabyte of
+# binaries that nobody can use in the source tree.
+.apkx/
+*.dex
