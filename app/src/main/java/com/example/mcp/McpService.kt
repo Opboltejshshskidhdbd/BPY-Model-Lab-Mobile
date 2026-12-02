@@ -12,6 +12,7 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import com.example.MainActivity
 import com.example.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -138,6 +139,11 @@ class McpService : Service() {
             .setContentText(if (restricted) "Background access is restricted" else (name ?: address ?: "Starting…"))
             .setStyle(NotificationCompat.BigTextStyle().bigText(note))
             .setOngoing(true)
+            .addAction(0, "Open", PendingIntent.getActivity(
+                this, 2,
+                Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            ))
             .addAction(0, "Stop", PendingIntent.getService(
                 this, 1,
                 Intent(this, McpService::class.java).setAction(ACTION_STOP),

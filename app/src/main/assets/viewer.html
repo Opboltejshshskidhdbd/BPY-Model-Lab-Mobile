@@ -82,7 +82,11 @@
       camera.position.set(6, 4.5, 6);
 
       try {
-        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
+        // preserveDrawingBuffer keeps the last frame in memory after it is drawn. Without
+        // it, reading the canvas back gives an empty image — the buffer is cleared as soon
+        // as the frame is presented — so the connector's screenshot of the viewport was
+        // always black.
+        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true, powerPreference: "high-performance" });
         renderer.setClearColor(0x090807, 1.0);
       } catch (e) {
         document.getElementById('stats-text').innerText = "WebGL Error: " + e.message;

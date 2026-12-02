@@ -87,6 +87,20 @@ In landscape the split runs sideways: the viewport on the left, the editor on th
 - The app reports its own version. It claimed to be 1.0 while the releases were tagged
   1.5.x.
 
+## A run in the background
+
+A script started from a desktop client while the phone lay on a table used to stop after a
+second or two, with an error saying the engine had exited unexpectedly and nothing
+written. The phone was killing it: the app was not exempt from battery optimisation, so
+Android treated the engine's process as a background one and stopped it when the device
+went idle.
+
+The connector now says so plainly — the run fails with a sentence that names the cause
+and the setting to change, the connector's own tab shows a warning with one tap that
+opens the right screen, and the warning is checked again every time the tab comes back,
+so it reappears if the setting is ever turned back. A wake lock and a foreground service
+keep the run alive in the meantime.
+
 ## Known and open
 
 - The connector is reachable from the local network. Reaching it from the internet needs

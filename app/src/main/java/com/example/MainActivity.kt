@@ -47,6 +47,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Whether the app's own screen is on top.
+     *
+     * Android does not let an app in the background open an activity, and it says
+     * nothing when it refuses. The connector needs to know: a run it started will not
+     * start until the app is on screen, and waiting for that is better than failing.
+     */
+    override fun onResume() {
+        super.onResume()
+        com.example.mcp.McpState.appInForeground.set(true)
+    }
+
+    override fun onPause() {
+        com.example.mcp.McpState.appInForeground.set(false)
+        super.onPause()
+    }
+
     private fun reasonName(reason: Int): String = when (reason) {
         1 -> "EXIT_SELF"
         2 -> "SIGNALED"

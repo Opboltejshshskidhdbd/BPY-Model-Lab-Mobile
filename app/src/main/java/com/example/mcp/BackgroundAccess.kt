@@ -39,7 +39,10 @@ object BackgroundAccess {
     fun explanation(): String =
         "This phone is set to Optimised battery usage, which lets Android kill a script " +
             "that is running in the background. A run started from a desktop client stops " +
-            "after a second or two. Set Background usage to Unrestricted and it will finish."
+            "after a second or two.\n\n" +
+            "To change it: Settings → Apps → BPy Model Lab → Battery → Unrestricted.\n" +
+            "The \"Background usage\" switch in the notification shade is a different " +
+            "setting and does not do this."
 
     /**
      * The screen that asks for the exemption.

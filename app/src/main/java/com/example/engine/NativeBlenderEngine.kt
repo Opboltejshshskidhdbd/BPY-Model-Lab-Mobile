@@ -198,10 +198,15 @@ object NativeBlenderEngine {
         val pollIntervalMs = 500L
         var elapsed = 0L
         var lastReportMs = 0L
+        // Whether the engine's process was ever seen. If it was not, the failure was not
+        // a crash: Android never let the app open it.
+        var engineEverAppeared = false
 
         while (elapsed < timeoutMs) {
             delay(pollIntervalMs)
             elapsed += pollIntervalMs
+
+            if (isEngineProcessAlive(context)) engineEverAppeared = true
 
             // Check if result.json exists
             if (resultFile.exists() && resultFile.length() > 0) {
@@ -210,14 +215,30 @@ object NativeBlenderEngine {
 
             // The engine died without producing a result.
             if (elapsed >= 2000L && !isEngineProcessAlive(context) && !resultFile.exists()) {
-                logs.add("ERROR: Engine process died prematurely during initialization.")
+                // There are two different reasons for this, and they need different
+                // answers. If the process never appeared at all, Android refused to let
+                // the app open it — an app in the background may not start an activity,
+                // and the refusal is silent. If it appeared and then went, the engine
+                // itself failed.
+                val neverStarted = !engineEverAppeared
+                logs.add(
+                    if (neverStarted) {
+                        "ERROR: Android did not let the app open the engine while it was in the background."
+                    } else {
+                        "ERROR: Engine process died prematurely during initialization."
+                    }
+                )
                 killEngineProcess(context)
                 bringMainActivityToFront(context)
                 return@withContext ExecutionResult(
                     success = false,
                     executionTimeMs = System.currentTimeMillis() - startTime,
                     logs = logs,
-                    errorMessage = "Engine process exited unexpectedly."
+                    errorMessage = if (neverStarted) {
+                        "The engine could not be started in the background."
+                    } else {
+                        "Engine process exited unexpectedly."
+                    }
                 )
             }
 

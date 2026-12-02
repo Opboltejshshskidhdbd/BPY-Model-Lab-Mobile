@@ -49,6 +49,16 @@ object McpState {
      */
     val running = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    /**
+     * Whether the app's own screen is on top.
+     *
+     * Android does not let an app in the background open an activity, and it says
+     * nothing when it refuses: the engine's process appears and is killed a moment
+     * later. The one thing that fixes it is the app being on screen, so a connector run
+     * waits for this rather than failing at once.
+     */
+    val appInForeground = java.util.concurrent.atomic.AtomicBoolean(false)
+
     internal fun publish(result: ExecutionResult?, modelPath: String?) {
         _lastResult.value = result
         _lastModelPath.value = modelPath

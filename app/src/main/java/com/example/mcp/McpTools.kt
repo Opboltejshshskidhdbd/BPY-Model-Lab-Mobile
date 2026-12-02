@@ -128,9 +128,24 @@ class McpTools(private val context: Context) {
             // Let the activity come up before the engine is asked to start.
             Thread.sleep(800)
 
-            val result = runBlocking { NativeBlenderEngine.execute(context, script) }
+            var result = runBlocking { NativeBlenderEngine.execute(context, script) }
+
+            // The first attempt is made with the app wherever it happens to be. If the
+            // engine was never even started, the phone refused to let an app in the
+            // background open it — and the way out is for the user to bring the app
+            // forward. So the run waits a little and tries again, which succeeds the
+            // moment the app is on screen.
+            if (result.errorMessage?.contains("could not be started in the background") == true) {
+                val opened = waitForTheAppToComeForward(WAIT_FOR_APP_MS)
+                result = if (opened) {
+                    runBlocking { NativeBlenderEngine.execute(context, script) }
+                } else {
+                    result
+                }
+            }
+
             // A run that dies at once, with nothing written, is almost always the phone
-            // killing the app's background work rather than the script being wrong. The
+            // stopping the app's background work rather than the script being wrong. The
             // message says so, because "the engine exited unexpectedly" tells a caller
             // nothing and sends it looking for a bug in its own script.
             if (!result.success && result.errorMessage?.contains("exited unexpectedly") == true) {
@@ -150,6 +165,16 @@ class McpTools(private val context: Context) {
                         isError = true
                     )
                 }
+            }
+            if (result.errorMessage?.contains("could not be started in the background") == true) {
+                return textResult(
+                    "The phone would not let the app open the engine while it was in the " +
+                        "background.\n\nOpen BPy Model Lab on the phone once — the run starts " +
+                        "as soon as it is on screen. On some phones this is a separate " +
+                        "permission: Settings → Apps → BPy Model Lab → Other permissions or " +
+                        "Special app access → allow background pop-ups.",
+                    isError = true
+                )
             }
             if (args.has("title")) {
                 val title = args.optString("title", "From connector")
@@ -470,6 +495,27 @@ class McpTools(private val context: Context) {
         }
     }
 
+    /**
+     * Waits for the app to be brought to the front.
+     *
+     * Android does not let an app in the background open an activity, and the refusal is
+     * silent: the engine's process appears and is killed a moment later, with nothing
+     * written. The one thing that fixes it is the app being on screen, so the run waits
+     * for that rather than failing at once.
+     *
+     * The app publishes whether its screen is on top, which is more reliable than asking
+     * the system for the running tasks: that list is restricted on newer versions of
+     * Android and comes back empty for anything but the caller's own app.
+     */
+    private suspend fun waitForTheAppToComeForward(timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (McpState.appInForeground.get()) return true
+            kotlinx.coroutines.delay(500)
+        }
+        return false
+    }
+
     private fun textResult(text: String, isError: Boolean = false): JSONObject =
         JSONObject().put("content", JSONArray().put(
             JSONObject().put("type", "text").put("text", text)
@@ -478,5 +524,13 @@ class McpTools(private val context: Context) {
     companion object {
         const val MODEL_URI = "bpy://model.glb"
         const val HELPERS_URI = "bpy://helpers.md"
+
+        /**
+         * How long a run waits for the app to be brought to the front.
+         *
+         * Long enough for a person to notice the notification and tap it, short enough
+         * that a client does not sit there for minutes.
+         */
+        private const val WAIT_FOR_APP_MS = 45_000L
     }
 }

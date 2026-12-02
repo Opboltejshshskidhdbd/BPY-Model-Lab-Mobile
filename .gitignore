@@ -30,6 +30,10 @@ Second Chat/
 __pycache__/
 *.pyc
 
+# Node packages, if a tool is ever run from the project root
+node_modules/
+package-lock.json
+
 # A scratch folder for reading an installed APK's dex files. It is a megabyte of
 # binaries that nobody can use in the source tree.
 .apkx/
