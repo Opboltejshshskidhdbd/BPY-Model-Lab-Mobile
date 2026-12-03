@@ -1160,11 +1160,11 @@ class McpTools(private val context: Context) {
      * no model to bring back.
      */
     private fun restoreLastModel(): String {
-        val path = McpState.lastModelPath.value
-        if (path.isNullOrBlank()) return ""
-        val file = File(path)
-        if (!file.exists()) return ""
-        return "bpy.ops.import_scene.gltf(filepath=${org.json.JSONObject.quote(path)})\n"
+        // The engine finds the model itself. The path is not named from here: the engine
+        // clears its own output directory at the start of every run, and the copy the
+        // app keeps is the one that lasts. Asking the engine to look is simpler and
+        // cannot point at a file that has just been removed.
+        return "restore_last_model()\n"
     }
 
     private fun jsonQuote(value: String): String = org.json.JSONObject.quote(value)

@@ -1217,6 +1217,54 @@ def quantized_obj(objs, max_vertices=500):
             out.append("f " + " ".join(str(base + vi) for vi in f.vertices))
     return "\n".join(out)
 
+
+
+def _find_last_model():
+    """The newest exported model on disk, or None.
+
+    The engine clears its own output directory at the start of every run, so a file
+    named in advance is not a thing to rely on. The model that was built last is found
+    by looking, and the newest one wins.
+    """
+    import glob
+    import os
+
+    roots = [
+        os.path.join(os.getcwd(), "..", "viewer"),
+        os.path.join(os.getcwd(), "..", "..", "cache", "viewer"),
+        os.getcwd(),
+    ]
+    found = []
+    for root in roots:
+        for path in glob.glob(os.path.join(root, "*.glb")):
+            try:
+                found.append((os.path.getmtime(path), path))
+            except OSError:
+                pass
+    if not found:
+        return None
+    found.sort()
+    return found[-1][1]
+
+
+def restore_last_model():
+    """Brings the model from the last run back into this scene.
+
+    Every run of the engine starts from an empty scene, which is right for a script
+    that builds a model from nothing but useless for a script that works on the model
+    that is already there. The quality-assurance script wants a mesh to check, the
+    sculpting script wants something to sculpt, and a report wants something to
+    describe.
+    """
+    import os
+    path = _find_last_model()
+    if not path:
+        log("[restore] no model on disk to bring back")
+        return False
+    bpy.ops.import_scene.gltf(filepath=path)
+    log("[restore] brought back %s" % os.path.basename(path))
+    return True
+
 '''
 
 
