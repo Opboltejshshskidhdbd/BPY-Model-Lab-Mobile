@@ -537,6 +537,11 @@
 
       camera.up.set(...preset.up);
       camera.position.copy(center).add(dir.multiplyScalar(distance));
+      // The camera is pointed at the model here, rather than left to the orbit
+      // controls to work out on their next update. A camera that is moved and not
+      // aimed keeps looking where it was, and the model ends up off screen with
+      // nothing to show why.
+      camera.lookAt(center);
       camera.near = Math.max(distance / 500, 0.01);
       camera.far = Math.max(distance * 50, 100);
       camera.updateProjectionMatrix();

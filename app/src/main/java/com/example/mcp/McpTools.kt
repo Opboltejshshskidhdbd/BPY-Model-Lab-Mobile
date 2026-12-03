@@ -1276,8 +1276,7 @@ class McpTools(private val context: Context) {
                         "o.metalness=m.material.metalness;o.roughness=m.material.roughness;}}" +
                         "return JSON.stringify(o);}catch(e){return 'probe failed: '+e.message;}})();"
                 ) { value ->
-                    answer = value?.trim('"')?.replace("\\n", "
-") ?: "no answer"
+                    answer = value?.trim('"') ?: "no answer"
                     latch.countDown()
                 }
             } catch (e: Throwable) {
