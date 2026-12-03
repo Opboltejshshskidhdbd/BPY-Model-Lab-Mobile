@@ -143,29 +143,6 @@
       // movements needs a frame, and nothing else does.
       controls.addEventListener('change', requestRender);
 
-      // Studio lighting matching Model Lab: a hemisphere for the fill, and one
-      // directional key for the shape. An environment alone lights a surface evenly and
-      // leaves it flat; the key is what gives a model its form.
-      scene.add(new THREE.HemisphereLight(0xF8F1E6, 0x6B5F52, 1.0));
-
-      const keyLight = new THREE.DirectionalLight(0xFFF4E6, 2.6);
-      keyLight.position.set(6, 10, 7);
-      keyLight.castShadow = true;
-      keyLight.shadow.mapSize.set(1024, 1024);
-      const shadowCam = keyLight.shadow.camera;
-      shadowCam.near = 0.5;
-      shadowCam.far = 60;
-      shadowCam.left = -12; shadowCam.right = 12;
-      shadowCam.top = 12; shadowCam.bottom = -12;
-      keyLight.shadow.bias = -0.0008;
-      keyLight.shadow.normalBias = 0.02;
-      scene.add(keyLight);
-      scene.add(keyLight.target);
-
-      // A second, cooler light from the other side so the shadowed side is not black.
-      const rimLight = new THREE.DirectionalLight(0xBFD6FF, 0.9);
-      rimLight.position.set(-7, 4, -6);
-      scene.add(rimLight);
 
       // Procedural studio environment: without it metallic materials (chrome, steel) render black.
       try {
@@ -200,13 +177,30 @@
         console.error("environment setup failed:", e);
       }
 
+      // Studio lighting matching Model Lab: a hemisphere for the fill, and the two
+      // directional lights below for the shape. An environment alone lights a surface
+      // evenly and leaves it flat.
+      scene.add(new THREE.HemisphereLight(0xF8F1E6, 0x6B5F52, 1.0));
+
       const keyLight = new THREE.DirectionalLight(0xFFEED2, 3.0);
       keyLight.position.set(6, 12, 7);
       keyLight.castShadow = true;
+      // The shadow map is fitted to the area the model sits in, so the shadows land
+      // under the object instead of being cut off or spread so wide they go blocky.
+      keyLight.shadow.mapSize.set(1024, 1024);
+      const shadowCam = keyLight.shadow.camera;
+      shadowCam.near = 0.5;
+      shadowCam.far = 60;
+      shadowCam.left = -12; shadowCam.right = 12;
+      shadowCam.top = 12; shadowCam.bottom = -12;
+      keyLight.shadow.bias = -0.0008;
+      keyLight.shadow.normalBias = 0.02;
       scene.add(keyLight);
+      scene.add(keyLight.target);
 
-      const fillLight = new THREE.DirectionalLight(0xD8C9B4, 1.6);
-      fillLight.position.set(-6, 5, -5);
+      // A cooler light from the other side, so the side in shadow is not black.
+      const fillLight = new THREE.DirectionalLight(0xBFD6FF, 0.9);
+      fillLight.position.set(-7, 4, -6);
       scene.add(fillLight);
 
       // Stud/Meter Grid Ground (offset slightly below origin to prevent z-fighting with models)

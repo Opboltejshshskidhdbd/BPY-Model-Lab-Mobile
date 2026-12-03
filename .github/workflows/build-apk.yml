@@ -82,6 +82,15 @@ jobs:
           ls -la engine_bundle
           du -sh engine_bundle/*
 
+      - name: Check the viewport script
+        # The viewport is a page of JavaScript in a WebView. A mistake in it does not
+        # show on the screen: the page simply never draws. This catches it here rather
+        # than on the phone.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nodejs
+          ./tools/check_viewer.sh
+
       - name: Build Debug APK
         run: ./gradlew assembleDebug --stacktrace
 
