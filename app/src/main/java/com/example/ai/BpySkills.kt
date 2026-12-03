@@ -59,10 +59,19 @@ object BpySkills {
         val ctx = context ?: return emptyList()
         val found = mutableListOf<Skill>()
         try {
-            for (pack in ctx.assets.list(ROOT).orEmpty()) {
+            // The asset manager hands back an array, and every fallback is given its type
+            // outright. The type of an empty list is otherwise guessed at, and the two
+            // branches of a try and a catch then do not agree, which the compiler
+            // rightly refuses.
+            val packs: List<String> =
+                runCatching { ctx.assets.list(ROOT).toList() }.getOrDefault(emptyList<String>())
+            for (pack in packs) {
                 // A file where a directory was expected is not a pack.
                 if (pack.contains('.')) continue
-                for (skill in ctx.assets.list("$ROOT/$pack").orEmpty()) {
+                val skillNames: List<String> =
+                    runCatching { ctx.assets.list("$ROOT/$pack").toList() }
+                        .getOrDefault(emptyList<String>())
+                for (skill in skillNames) {
                     if (skill.contains('.')) continue
                     val path = "$ROOT/$pack/$skill/SKILL.md"
                     val text = try {
@@ -102,21 +111,14 @@ object BpySkills {
     private fun listFiles(ctx: Context, folder: String): List<String> {
         val out = mutableListOf<String>()
         fun walk(path: String) {
-            val entries = try {
-                ctx.assets.list(path).orEmpty()
-            } catch (_: Throwable) {
-                emptyList()
-            }
+            val entries: List<String> =
+                runCatching { ctx.assets.list(path).toList() }.getOrDefault(emptyList<String>())
             for (entry in entries) {
                 val child = "$path/$entry"
                 // A folder inside a folder is listed as an entry with no extension; a
                 // file has one. The manager does not say which is which, so a folder is
                 // detected by trying to list it.
-                val listed = try {
-                    ctx.assets.list(child)
-                } catch (_: Throwable) {
-                    null
-                }
+                val listed: Array<String>? = runCatching { ctx.assets.list(child) }.getOrNull()
                 if (listed != null) {
                     walk(child)
                 } else {
