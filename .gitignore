@@ -50,3 +50,6 @@ Pasted content.txt
 
 # The build log of the viewer bundle script
 .esbuild.log
+
+# Scratch files from the checks
+.work/
