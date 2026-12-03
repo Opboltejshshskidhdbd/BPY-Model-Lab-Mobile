@@ -504,7 +504,11 @@ class McpTools(private val context: Context) {
         // The model is put where the app's viewport looks for it, so a model built by the
         // connector appears in the app like any other. The engine writes to its own out
         // directory; the viewer reads from the cache.
-        val modelPath = result.glbFilePath ?: writeModelToCache(result.glbBase64)
+        //
+        // The copy in the cache is the one to remember, never the engine's own file. The
+        // engine clears its output directory at the start of every run, so a path into it
+        // points at a file that is gone by the time the next thing asks for the model.
+        val modelPath = writeModelToCache(result.glbBase64) ?: result.glbFilePath
         McpState.publish(result, modelPath)
         val text = buildString {
             if (result.success) {
@@ -596,7 +600,7 @@ class McpTools(private val context: Context) {
      * has not got many to spare.
      */
     private fun clearCache(): JSONObject {
-        val dir = File(context.cacheDir, "viewer")
+        val dir = File(context.filesDir, "viewer")
         var freed = 0L
         var count = 0
         dir.listFiles()?.forEach { f ->
@@ -751,7 +755,11 @@ class McpTools(private val context: Context) {
         return try {
             val payload = if (b64.startsWith("data:")) b64.substringAfter(',') else b64
             val bytes = android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
-            val dir = File(context.cacheDir, "viewer").apply { mkdirs() }
+            // The files directory, not the cache. Android clears the cache on its own
+            // when the app has not been used for a while, and a model that the phone
+            // cannot rebuild without the script that made it is not something to lose
+            // to housekeeping. Three of them are kept, which is about a megabyte.
+            val dir = File(context.filesDir, "viewer").apply { mkdirs() }
             val file = File(dir, "model_${System.currentTimeMillis()}.glb")
             file.writeBytes(bytes)
             dir.listFiles { f -> f.name.startsWith("model_") && f.name.endsWith(".glb") }
