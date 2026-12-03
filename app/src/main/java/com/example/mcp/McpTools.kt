@@ -102,6 +102,14 @@ class McpTools(private val context: Context) {
         .put(tool("bpy_guide", "The complete guide to this phone: what it can do, every tool, the helper library, the skills, how a run behaves, and the things that go wrong. Read this once before doing anything else.", schema()))
         .put(tool("bpy_clear_cache", "Throw away the model files this app has cached. A caller that saves a picture of every attempt fills the phone up, so the cache is trimmed to the newest few anyway; this empties it entirely.", schema()))
         .put(tool("bpy_stop", "Stop the run in progress. A run is given ten minutes and cannot be interrupted from inside the script, so this is the only way to cut one short.", schema()))
+        .put(tool("bpy_run_skill_script", "Run one of a skill's Python scripts in the phone's Blender. A skill's scripts are written for this engine and do real work: the quality-assurance skill checks a mesh and reports what is wrong with it, the sculpting skill has the brush operations. Call bpy_get_skill first to see what a skill carries.", schema(
+            "skill" to str("The skill the script belongs to."),
+            "file" to str("The script's file name, for example qa_check.py.")
+        )))
+        .put(tool("bpy_get_reference", "One of a skill's reference documents in full. A skill's own text is often a pointer: the detail sits in separate documents, and this is how you read one. Call bpy_get_skill first to see what a skill carries.", schema(
+            "skill" to str("The skill the document belongs to."),
+            "file" to str("The document's file name, for example characters.md or reference-fidelity.md.")
+        )))
         .put(tool("bpy_get_skill", "The full instructions of one skill, by name. Use bpy_list_skills to find the name.", schema("name" to str("The skill's name, exactly as listed"))))
         .put(tool("bpy_import_glb", "Bring an outside model into the scene so it can be edited. Pass a script that imports it with import_glb(path) and edits it, or use bpy_sculpt on the result. A GLB built by photo to 3D is a good candidate: it arrives as scattered parts and import plus voxel_remesh turns it into one solid surface.", schema("script" to str("Blender Python that imports and edits the model"))))
         .put(tool("bpy_sculpt", "Sculpt the model the way Blender's own brushes do, but headless. One call is one pass. Pass a full script that uses sculpt_stroke, voxel_remesh, smooth_mesh, noise_displace, sculpt_smooth or sculpt_from_image.", schema("script" to str("Blender Python that sculpts the object"))))
@@ -160,6 +168,32 @@ class McpTools(private val context: Context) {
                 BpySkills.manifest()
             }
         )
+        "bpy_run_skill_script" -> runSkillScript(args)
+        "bpy_get_reference" -> {
+            val skill = args.optString("skill", "")
+            val file = args.optString("file", "")
+            if (skill.isBlank() || file.isBlank()) {
+                textResult("Pass the skill's name and the document's file name.", isError = true)
+            } else {
+                val refs = BpySkills.referencesFor(skill)
+                val match = refs.firstOrNull { it.endsWith("/$file") || it.endsWith(file) }
+                    ?: refs.firstOrNull { it.contains(file, ignoreCase = true) }
+                if (match == null) {
+                    textResult(
+                        "The skill '$skill' has no document called '$file'. Its documents are: " +
+                            refs.joinToString(", ") { it.substringAfterLast('/') },
+                        isError = true
+                    )
+                } else {
+                    val text = BpySkills.read(match)
+                    if (text == null) {
+                        textResult("That document could not be read.", isError = true)
+                    } else {
+                        textResult(text)
+                    }
+                }
+            }
+        }
         "bpy_get_skill" -> {
             val name = args.optString("name", "")
             val section = BpySkills.section(name)
@@ -972,8 +1006,12 @@ class McpTools(private val context: Context) {
         append("## Skills\n\n")
         append("This phone carries a library of Blender skills — how to sculpt, how to rig,\n")
         append("how to keep a mesh from falling apart, how to get a product shot right.\n")
-        append("Call `bpy_list_skills` to see them and `bpy_get_skill` to read one. They are\n")
-        append("worth reading before a job that is not routine.\n\n")
+        append("Call `bpy_list_skills` to see them and `bpy_get_skill` to read one. A skill's\n")
+        append("own text is often a pointer: the detail sits in separate documents, and\n")
+        append("`bpy_get_reference` reads one of those. They are worth reading before a job\n")
+        append("that is not routine. The ones worth knowing about here are the sculpting and\n")
+        append("quality-assurance skills, and the kiln skill's reference documents on\n")
+        append("characters, on matching a reference photograph, and on printing.\n\n")
 
         append("## What the phone needs from the user, and what it will not do\n\n")
         append("- The screen must be on. Android allows no activity to start on a screen\n")
@@ -1000,7 +1038,9 @@ class McpTools(private val context: Context) {
         append("- bpy_import_glb — bring an outside model in so it can be edited\n")
         append("- bpy_sculpt — sculpt the model, headless\n")
         append("- bpy_list_skills — what the skill library holds\n")
-        append("- bpy_get_skill — one skill, in full\n")
+        append("- bpy_get_skill — one skill, in full, with the list of its documents\n")
+        append("- bpy_get_reference — one of a skill's reference documents\n")
+        append("- bpy_run_skill_script — run a skill's Python in the phone's Blender\n")
         append("- bpy_list_scripts, bpy_get_script, bpy_save_script — the script library\n")
         append("- bpy_get_status, bpy_diagnostics — what the phone is doing and what is wrong\n")
         append("- bpy_repair_runtime — unpack the engine again if it is damaged\n")
@@ -1010,6 +1050,82 @@ class McpTools(private val context: Context) {
         append("- bpy://model.glb — the model that was built last\n")
         append("- bpy://helpers.md — the helper library as a document\n")
         append("- bpy://guide.md — this document\n")
+    }
+
+    /**
+     * Runs one of a skill's scripts inside the phone's Blender.
+     *
+     * The scripts live in the app's assets, and Blender cannot read them from there: it
+     * runs with the app's files directory in hand and nothing else. So the script is
+     * copied out first, into the same place the app puts its own engine scripts, and
+     * then run from there.
+     */
+    private fun runSkillScript(args: JSONObject): JSONObject {
+        val skill = args.optString("skill", "")
+        val file = args.optString("file", "")
+        if (skill.isBlank() || file.isBlank()) {
+            return textResult("Pass the skill's name and the script's file name.", isError = true)
+        }
+        val scripts = BpySkills.scriptsFor(skill)
+        val match = scripts.firstOrNull { it.endsWith("/$file") || it.endsWith(file) }
+            ?: scripts.firstOrNull { it.contains(file, ignoreCase = true) }
+        if (match == null) {
+            return textResult(
+                "The skill '$skill' has no script called '$file'. Its scripts are: " +
+                    scripts.joinToString(", ") { it.substringAfterLast('/') },
+                isError = true
+            )
+        }
+        // The whole skill folder is copied out, not just the one file. A script that
+        // imports a sibling — the quality-assurance scripts import their own helper
+        // module — cannot run without it, and the folder is copied with its structure
+        // intact so those imports still resolve.
+        val skillEntry = BpySkills.all().firstOrNull { it.name.equals(skill.trim(), ignoreCase = true) }
+            ?: return textResult("There is no skill called '$skill'.", isError = true)
+        val dir = File(context.filesDir, "skills").apply { mkdirs() }
+        val home = File(dir, skillEntry.name).apply { mkdirs() }
+        return try {
+            var copied = 0
+            for (assetPath in skillEntry.files) {
+                val body = BpySkills.read(assetPath) ?: continue
+                val relative = assetPath.substringAfterLast("/${skillEntry.name}/")
+                val out = File(home, relative).apply { parentFile?.mkdirs() }
+                out.writeText(body)
+                copied++
+            }
+            val relative = match.substringAfterLast("/${skillEntry.name}/")
+            val target = File(home, relative)
+            if (!target.exists()) {
+                return textResult("That script could not be copied out.", isError = true)
+            }
+            // The script's own folder goes on the path, so its imports of its siblings
+            // resolve, and the script is run from there.
+            val result = runBlocking {
+                NativeBlenderEngine.execute(
+                    context,
+                    "import sys\n" +
+                        "sys.path.insert(0, r'${target.parentFile.absolutePath}')\n" +
+                        "runpy = __import__('runpy')\n" +
+                        "runpy.run_path(r'${target.absolutePath}', run_name='__main__')\n"
+                )
+            }
+            if (result.success) {
+                val log = result.logs.joinToString("\n").trim()
+                textResult(
+                    "The script ran ($copied files copied out for it to use).\n" +
+                        (if (log.isBlank()) "It printed nothing." else log.take(6000)) +
+                        "\n\nThe model it worked on is now in the scene; read bpy://model.glb."
+                )
+            } else {
+                textResult(
+                    "The script failed: " + (result.errorMessage ?: "no message") +
+                        (if (result.logs.isNotEmpty()) "\n\n" + result.logs.take(20).joinToString("\n") else ""),
+                    isError = true
+                )
+            }
+        } catch (e: Throwable) {
+            textResult("The script could not be run: ${e.message}", isError = true)
+        }
     }
 
     private fun jsonQuote(value: String): String = org.json.JSONObject.quote(value)

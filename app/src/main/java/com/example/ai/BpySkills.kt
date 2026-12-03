@@ -25,7 +25,10 @@ object BpySkills {
         val description: String,
         val body: String,
         val pack: String,
-        val scripts: List<String>
+        val scripts: List<String>,
+        val references: List<String>,
+        /** Every file under the skill's own folder, as an asset path. */
+        val files: List<String>
     )
 
     private const val ROOT = "skills"
@@ -68,14 +71,19 @@ object BpySkills {
                         continue
                     }
                     val parsed = parse(text) ?: continue
-                    val scripts = try {
-                        ctx.assets.list("$ROOT/$pack/$skill/scripts").orEmpty()
-                            .filter { it.endsWith(".py") }
-                            .map { "$ROOT/$pack/$skill/scripts/$it" }
-                    } catch (_: Throwable) {
-                        emptyList()
+                    // A skill's own folder holds more than its text: reference
+                    // documents, scripts, and the helper modules those scripts import.
+                    // The whole folder is listed, because a script that imports a
+                    // sibling cannot run without the sibling.
+                    val everything = listFiles(ctx, "$ROOT/$pack/$skill")
+                    val scripts = everything.filter { it.endsWith(".py") }
+                    // A skill's body is often a pointer: "see references/characters.md".
+                    // The references are the knowledge, so they are listed here and can
+                    // be fetched on their own rather than read out of the body.
+                    val references = everything.filter {
+                        it.endsWith(".md") && it.contains("/references/")
                     }
-                    found.add(Skill(parsed.name, parsed.description, parsed.body, pack, scripts))
+                    found.add(Skill(parsed.name, parsed.description, parsed.body, pack, scripts, references, everything))
                 }
             }
         } catch (_: Throwable) {
@@ -84,6 +92,40 @@ object BpySkills {
         val sorted = found.sortedBy { it.name.lowercase() }
         cache.set(sorted)
         return sorted
+    }
+
+    /**
+     * Every file under a folder in the assets, as paths relative to the assets root.
+     *
+     * The asset manager lists one folder at a time, so a skill's tree is walked by hand.
+     */
+    private fun listFiles(ctx: Context, folder: String): List<String> {
+        val out = mutableListOf<String>()
+        fun walk(path: String) {
+            val entries = try {
+                ctx.assets.list(path).orEmpty()
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            for (entry in entries) {
+                val child = "$path/$entry"
+                // A folder inside a folder is listed as an entry with no extension; a
+                // file has one. The manager does not say which is which, so a folder is
+                // detected by trying to list it.
+                val listed = try {
+                    ctx.assets.list(child)
+                } catch (_: Throwable) {
+                    null
+                }
+                if (listed != null) {
+                    walk(child)
+                } else {
+                    out.add(child)
+                }
+            }
+        }
+        walk(folder)
+        return out
     }
 
     /**
@@ -148,11 +190,40 @@ object BpySkills {
         val text = StringBuilder()
         text.append("### Skill: ").append(skill.name).append("\n\n")
         text.append(skill.body)
+        if (skill.references.isNotEmpty()) {
+            text.append("\n\nThis skill has more detail in separate documents. Ask for one with\n")
+            text.append("bpy_get_reference(skill=\"").append(skill.name).append("\", file=...):\n")
+            skill.references.forEach { text.append("- ").append(it.substringAfterLast('/')).append('\n') }
+        }
         if (skill.scripts.isNotEmpty()) {
             text.append("\n\nScripts you can run in the engine:\n")
             skill.scripts.forEach { text.append("- ").append(it).append('\n') }
         }
         return text.toString()
+    }
+
+    /** The asset paths of a skill's reference documents. */
+    fun referencesFor(name: String): List<String> {
+        val wanted = name.trim().lowercase()
+        return all().firstOrNull { it.name.lowercase() == wanted }?.references.orEmpty()
+    }
+
+    /**
+     * Reads one asset file.
+     *
+     * The path has to be one this library has seen, so a caller cannot ask for something
+     * outside the skill folders by guessing a path.
+     */
+    fun read(path: String): String? {
+        val ctx = context ?: return null
+        if (!path.startsWith("$ROOT/") || path.contains("..")) return null
+        val known = all().any { path in it.files }
+        if (!known) return null
+        return try {
+            ctx.assets.open(path).bufferedReader().use { it.readText() }
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     // -------------------------------------------------------------------------
