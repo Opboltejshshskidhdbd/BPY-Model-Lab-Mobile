@@ -1275,6 +1275,108 @@ def restore_last_model():
     print("[restore] brought back %s" % os.path.basename(path))
     return True
 
+
+
+def render_preview(path=None, engine="CYCLES", samples=24, width=640, height=480, view="iso"):
+    """Renders the scene with Blender itself and writes a PNG.
+
+    The viewport on the phone draws the model with a web renderer, which is quick and
+    good for turning it around. This is the other thing: Blender's own renderer, with
+    its own materials, its own lights and its own colour management, which is what the
+    model will look like anywhere else. It is slower, and it is the honest picture.
+
+    A camera and a small studio rig are added if the scene has none, because a script
+    that builds a model is not thinking about lighting.
+    """
+    import os
+    import math
+
+    if path is None:
+        path = os.path.join(os.getcwd(), "preview.png")
+    scene = bpy.context.scene
+
+    cam = bpy.data.objects.get("PreviewCamera")
+    if cam is None or cam.type != "CAMERA":
+        data = bpy.data.cameras.new("PreviewCamera")
+        cam = bpy.data.objects.new("PreviewCamera", data)
+        scene.collection.objects.link(cam)
+    scene.camera = cam
+
+    meshes = [o for o in scene.objects if o.type == "MESH"]
+    if not meshes:
+        raise RuntimeError("There is nothing in the scene to photograph.")
+
+    # Put the camera where the whole model can be seen.
+    lo = Vector((min(min((o.matrix_world @ v.co).x for v in o.data.vertices) for o in meshes),
+                 min(min((o.matrix_world @ v.co).y for v in o.data.vertices) for o in meshes),
+                 min(min((o.matrix_world @ v.co).z for v in o.data.vertices) for o in meshes)))
+    hi = Vector((max(max((o.matrix_world @ v.co).x for v in o.data.vertices) for o in meshes),
+                 max(max((o.matrix_world @ v.co).y for v in o.data.vertices) for o in meshes),
+                 max(max((o.matrix_world @ v.co).z for v in o.data.vertices) for o in meshes)))
+    center = (lo + hi) * 0.5
+    radius = max((hi - lo).length * 0.5, 0.15)
+    dirs = {"iso": Vector((1.0, 0.7, 1.0)), "front": Vector((0.0, 0.12, 1.0)),
+            "side": Vector((1.0, 0.12, 0.0)), "top": Vector((0.0, 1.0, 0.001))}
+    d = dirs.get(view, dirs["iso"]).normalized()
+    cam.location = center + d * (radius * 3.2)
+    cam.rotation_euler = (center - cam.location).to_track_quat("-Z", "Y").to_euler()
+    cam.data.lens = 50
+
+    # A studio: a key, a fill and a ground. Only added if the scene has no lights,
+    # because a script that built its own lighting means it.
+    if not any(o.type == "LIGHT" for o in scene.objects):
+        key_data = bpy.data.lights.new("Key", type="AREA")
+        key_data.energy = 400.0
+        key_data.size = radius * 3.0
+        key = bpy.data.objects.new("Key", key_data)
+        key.location = center + Vector((1.2, 1.6, 1.4)) * radius
+        key.rotation_euler = (center - key.location).to_track_quat("-Z", "Y").to_euler()
+        scene.collection.objects.link(key)
+
+        fill_data = bpy.data.lights.new("Fill", type="AREA")
+        fill_data.energy = 120.0
+        fill_data.size = radius * 4.0
+        fill = bpy.data.objects.new("Fill", fill_data)
+        fill.location = center + Vector((-1.6, 0.7, 0.6)) * radius
+        fill.rotation_euler = (center - fill.location).to_track_quat("-Z", "Y").to_euler()
+        scene.collection.objects.link(fill)
+
+    scene.render.resolution_x = int(width)
+    scene.render.resolution_y = int(height)
+    scene.render.resolution_percentage = 100
+    scene.render.filepath = path
+    scene.render.image_settings.file_format = "PNG"
+
+    # Blender's own colour management, which is what makes a render match what the
+    # model looks like in Blender.
+    try:
+        scene.view_settings.view_transform = "AgX"
+        scene.view_settings.look = "AgX - Medium Contrast"
+    except Exception:
+        pass
+
+    used = None
+    for candidate in ([engine] if engine else []) + ["BLENDER_EEVEE_NEXT", "CYCLES"]:
+        if not candidate:
+            continue
+        try:
+            scene.render.engine = candidate
+            if candidate == "CYCLES":
+                scene.cycles.samples = int(samples)
+                scene.cycles.use_denoising = True
+                scene.cycles.device = "CPU"
+            used = candidate
+            break
+        except Exception:
+            continue
+    if used is None:
+        raise RuntimeError("No renderer could be started on this phone.")
+
+    bpy.ops.render.render(write_still=True)
+    print("[render] %s with %s -> %s (%d bytes)" % (os.path.basename(path), used, path,
+                                                    os.path.getsize(path) if os.path.exists(path) else 0))
+    return path
+
 '''
 
 

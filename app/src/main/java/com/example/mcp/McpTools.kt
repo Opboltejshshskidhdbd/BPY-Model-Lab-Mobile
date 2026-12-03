@@ -95,6 +95,10 @@ class McpTools(private val context: Context) {
             "cells" to num("How many cells across and deep, for the voxel mode. Default 10.")
         )))
         .put(tool("bpy_list_skills", "List the skill library: one line per skill, saying what it is for. Read this before building anything unfamiliar, then fetch the one you need.", schema()))
+        .put(tool("bpy_render_preview", "Render the model with Blender itself and get the picture back. This is not the phone's viewport: it is Blender's own renderer, with its own materials, lights and colour management, so it is what the model will look like anywhere else. Slower than the viewport and far more truthful about glass, metal and anything else that depends on a real renderer.", schema(
+            "view" to str("iso, front, side or top. Default iso."),
+            "samples" to num("How many samples to render with. Default 24; fewer is faster and rougher.")
+        )))
         .put(tool("bpy_set_view", "Point the viewport camera at one side of the model before photographing it. One angle hides half a model: a face on the far side, a tail crossing the body, the back of a door. Angles: iso, front, side, top, back, left, right, close, bottom. 'close' pulls the camera in so a face or a small detail is big enough to read.", schema(
             "angle" to str("iso, front, side, top, back, left, right, close or bottom.")
         )))
@@ -141,6 +145,7 @@ class McpTools(private val context: Context) {
         "bpy_get_viewport" -> screenshot(args)
         "bpy_analyze_model" -> analyse(args)
         "bpy_set_view" -> setView(args)
+        "bpy_render_preview" -> renderPreview(args)
         "bpy_guide" -> textResult(guide())
         "bpy_clear_cache" -> clearCache()
         "bpy_stop" -> {
@@ -1165,6 +1170,44 @@ class McpTools(private val context: Context) {
         // app keeps is the one that lasts. Asking the engine to look is simpler and
         // cannot point at a file that has just been removed.
         return "restore_last_model()\n"
+    }
+
+    /**
+     * The picture Blender itself makes.
+     *
+     * The phone's viewport is a web renderer: quick, and good enough to turn a model
+     * around. But some materials only tell the truth under a real renderer — glass
+     * especially, since it needs the scene behind it to be refracted. This asks Blender
+     * to render the model and hands the picture back.
+     */
+    private fun renderPreview(args: JSONObject): JSONObject {
+        val view = args.optString("view", "iso")
+        val samples = args.optInt("samples", 24).coerceIn(4, 256)
+        val script = buildString {
+            append("import bpy\n")
+            append(restoreLastModel())
+            append("path = render_preview(view=${org.json.JSONObject.quote(view)}, samples=$samples)\n")
+            append("import base64\n")
+            append("with open(path, 'rb') as f:\n")
+            append("    data = base64.b64encode(f.read()).decode()\n")
+            append("print('@@PNG@@' + data)\n")
+        }
+        val result = runBlocking { NativeBlenderEngine.execute(context, script) }
+        if (!result.success) {
+            return textResult(result.errorMessage ?: "The render did not finish.", isError = true)
+        }
+        val encoded = result.logs.firstOrNull { it.startsWith("@@PNG@@") }?.removePrefix("@@PNG@@")
+        if (encoded.isNullOrBlank()) {
+            val note = result.logs.lastOrNull { it.startsWith("[render]") } ?: result.logs.takeLast(3).joinToString("
+")
+            return textResult("The render produced no picture.\n\n$note", isError = true)
+        }
+        val bytes = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
+        return JSONObject().put("content", JSONArray().put(
+            JSONObject().put("type", "image").put("data", encoded).put("mimeType", "image/png")
+        )).apply {
+            put("bytes", bytes.size)
+        }
     }
 
     private fun jsonQuote(value: String): String = org.json.JSONObject.quote(value)

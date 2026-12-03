@@ -40,9 +40,18 @@
       width: 6px; height: 6px; border-radius: 50%; background: #5CC8D6;
     }
   </style>
-  <script src="three.min.js"></script>
-  <script src="OrbitControls.js"></script>
-  <script src="GLTFLoader.js"></script>
+  <!-- Three.js as a module, so the viewport uses a version that understands glass.
+       The old build was from before transmission existed, which is why a pane of glass
+       arrived as a sheet of white card: the file said it was glass and the renderer
+       had no way to show it. -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./three.module.js",
+      "three/addons/": "./addons/"
+    }
+  }
+  </script>
 </head>
 <body>
   <div id="canvas-container"></div>
@@ -56,7 +65,11 @@
     </div>
   </div>
 
-  <script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from './addons/controls/OrbitControls.js';
+    import { GLTFLoader } from './addons/loaders/GLTFLoader.js';
+
     let scene, camera, renderer, controls, currentMeshGroup, gridHelper, refFigure;
     let isWireframeMode = false;
     let isAutoRotating = false;
@@ -108,9 +121,10 @@
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.1;
       renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFShadowMap;
       container.appendChild(renderer.domElement);
 
-      controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls = new OrbitControls(camera, renderer.domElement);
       controls.enableDamping = true;
       controls.dampingFactor = 0.08;
       controls.screenSpacePanning = true;
@@ -119,8 +133,29 @@
       // movements needs a frame, and nothing else does.
       controls.addEventListener('change', requestRender);
 
-      // Studio Lighting matching Model Lab
-      scene.add(new THREE.HemisphereLight(0xF8F1E6, 0x6B5F52, 0.7));
+      // Studio lighting matching Model Lab: a hemisphere for the fill, and one
+      // directional key for the shape. An environment alone lights a surface evenly and
+      // leaves it flat; the key is what gives a model its form.
+      scene.add(new THREE.HemisphereLight(0xF8F1E6, 0x6B5F52, 1.0));
+
+      const keyLight = new THREE.DirectionalLight(0xFFF4E6, 2.6);
+      keyLight.position.set(6, 10, 7);
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.set(1024, 1024);
+      const shadowCam = keyLight.shadow.camera;
+      shadowCam.near = 0.5;
+      shadowCam.far = 60;
+      shadowCam.left = -12; shadowCam.right = 12;
+      shadowCam.top = 12; shadowCam.bottom = -12;
+      keyLight.shadow.bias = -0.0008;
+      keyLight.shadow.normalBias = 0.02;
+      scene.add(keyLight);
+      scene.add(keyLight.target);
+
+      // A second, cooler light from the other side so the shadowed side is not black.
+      const rimLight = new THREE.DirectionalLight(0xBFD6FF, 0.9);
+      rimLight.position.set(-7, 4, -6);
+      scene.add(rimLight);
 
       // Procedural studio environment: without it metallic materials (chrome, steel) render black.
       try {
@@ -147,6 +182,9 @@
         softbox(14, 20, [-24, 8, -8], 3, 3.3, 4);
         softbox(14, 20, [24, 6, -12], 4, 3.4, 2.8);
         scene.environment = pmrem.fromScene(envScene, 0.03).texture;
+        // How much the environment contributes. The studio dome is bright, and without
+        // this a light surface blows out while a dark one stays muddy.
+        if ('environmentIntensity' in scene) scene.environmentIntensity = 0.85;
         pmrem.dispose();
       } catch (e) {
         console.error("environment setup failed:", e);
@@ -298,7 +336,7 @@
     // bytes never become a string at all.
     window.loadGlbUrl = function(url) {
       try {
-        const loader = new THREE.GLTFLoader();
+        const loader = new GLTFLoader();
         loader.load(url, function(gltf) {
           clearCurrentModel();
           const model = gltf.scene;
@@ -367,7 +405,7 @@
           bytes[i] = binaryString.charCodeAt(i);
         }
 
-        const loader = new THREE.GLTFLoader();
+        const loader = new GLTFLoader();
         loader.parse(bytes.buffer, '', function(gltf) {
           clearCurrentModel();
           const model = gltf.scene;
