@@ -1,6 +1,0 @@
-npm notice run npx
-npm notice run 'esbuild' three-entry.js --bundle --format=iife --outfile=three-bundle.js --legal-comments=none --alias:three=./three.module.js
-
-  three-bundle.js  1.9mb ⚠️
-
-⚡ Done in 956ms
