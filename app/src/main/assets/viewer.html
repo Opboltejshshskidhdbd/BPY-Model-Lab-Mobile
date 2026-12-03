@@ -380,10 +380,13 @@
       loadGlbBase64Impl(b64);
     };
 
-    function loadGlbUrlImpl(url) {
-      try {
-        const loader = new THREE.GLTFLoader();
-        loader.load(url, function(gltf) {
+    /**
+     * Puts a loaded model on the stage.
+     *
+     * Both ways of bringing a model in end here, so a model is shown the same way
+     * whichever way it arrived.
+     */
+    function showModel(gltf) {
           clearCurrentModel();
           const model = gltf.scene;
 
@@ -429,13 +432,35 @@
           fitCamera('iso');
           updateStats(totalVerts, Math.round(totalFaces));
           requestRender();
-        }, function(err) {
-          console.error("GLTF load error:", err);
-        });
+    }
+
+    function loadGlbUrlImpl(url) {
+      try {
+        const loader = new THREE.GLTFLoader();
+        // The file is read here rather than by the loader itself. The loader fetches,
+        // and a browser refuses to fetch from a file address, so the model never
+        // arrived and the stage stayed empty with nothing to say why. A request for
+        // the file is allowed, because the app has said its own pages may read them.
+        const request = new XMLHttpRequest();
+        request.open('GET', url, true);
+        request.responseType = 'arraybuffer';
+        request.onload = function () {
+          if (request.status && request.status >= 400) {
+            noteError('the model file answered ' + request.status + ': ' + url);
+            return;
+          }
+          loader.parse(request.response, '', showModel, function (err) {
+            noteError('the model could not be read: ' + err);
+          });
+        };
+        request.onerror = function () {
+          noteError('the model file could not be opened: ' + url);
+        };
+        request.send();
       } catch (e) {
-        console.error("loadGlbUrl error:", e);
+        noteError('the model could not be loaded: ' + e.message);
       }
-    };
+    }
 
     // Load GLB via ArrayBuffer
     function loadGlbBase64Impl(base64Data) {
@@ -452,59 +477,13 @@
         }
 
         const loader = new THREE.GLTFLoader();
-        loader.parse(bytes.buffer, '', function(gltf) {
-          clearCurrentModel();
-          const model = gltf.scene;
-
-          let totalVerts = 0;
-          let totalFaces = 0;
-
-          model.traverse(function(child) {
-            if (child.isMesh) {
-              child.castShadow = true;
-              child.receiveShadow = true;
-              if (child.geometry) {
-                const pos = child.geometry.attributes.position;
-                if (pos) totalVerts += pos.count;
-                if (child.geometry.index) {
-                  totalFaces += child.geometry.index.count / 3;
-                } else if (pos) {
-                  totalFaces += pos.count / 3;
-                }
-              }
-              if (child.material) {
-                // Materials are left exactly as Blender wrote them. The engine produces
-                // correct Principled BSDF materials; the viewer's job is to display
-                // them, not to reinterpret them. Forcing transparency, opacity or side
-                // on every material is what turned glass into a sheet of white card,
-                // and no per-material fix would ever cover the whole Principled shader.
-                //
-                // The only adjustment is a plane's side, and only for a plane: a plane
-                // is a single surface, so it has to be visible from both sides of a
-                // window to be looked through. Solid meshes keep whatever side they
-                // came with.
-                if (child.geometry && child.geometry.type === 'PlaneGeometry') {
-                  child.material.side = THREE.DoubleSide;
-                }
-                if (isWireframeMode) {
-                  child.material.wireframe = true;
-                }
-                child.material.needsUpdate = true;
-              }
-            }
-          });
-
-          currentMeshGroup.add(model);
-          fitCamera('iso');
-          updateStats(totalVerts, Math.round(totalFaces));
-          requestRender();
-        }, function(err) {
-          console.error("GLTF parse error:", err);
+        loader.parse(bytes.buffer, '', showModel, function (err) {
+          noteError('the model could not be read: ' + err);
         });
       } catch (e) {
-        console.error("loadGlbBase64 error:", e);
+        noteError('the model could not be loaded: ' + e.message);
       }
-    };
+    }
 
     function clearCurrentModel() {
       while (currentMeshGroup.children.length > 0) {
