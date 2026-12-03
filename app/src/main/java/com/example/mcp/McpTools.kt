@@ -1198,8 +1198,7 @@ class McpTools(private val context: Context) {
         }
         val encoded = result.logs.firstOrNull { it.startsWith("@@PNG@@") }?.removePrefix("@@PNG@@")
         if (encoded.isNullOrBlank()) {
-            val note = result.logs.lastOrNull { it.startsWith("[render]") } ?: result.logs.takeLast(3).joinToString("
-")
+            val note = result.logs.lastOrNull { it.startsWith("[render]") } ?: result.logs.takeLast(3).joinToString("\n")
             return textResult("The render produced no picture.\n\n$note", isError = true)
         }
         val bytes = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
