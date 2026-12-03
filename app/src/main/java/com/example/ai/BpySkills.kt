@@ -59,18 +59,24 @@ object BpySkills {
         val ctx = context ?: return emptyList()
         val found = mutableListOf<Skill>()
         try {
-            // The asset manager hands back an array, and every fallback is given its type
-            // outright. The type of an empty list is otherwise guessed at, and the two
-            // branches of a try and a catch then do not agree, which the compiler
-            // rightly refuses.
+            // The asset manager's list call is a Java method, and a Java method's return
+            // can be null, so the call is unwrapped step by step: get the result, accept
+            // that it may not have arrived, take the safe call on it, and fall back. The
+            // fallback is given its type outright, because an empty list with no type
+            // argument is something the compiler has to guess at.
             val packs: List<String> =
-                runCatching { ctx.assets.list(ROOT).toList() }.getOrDefault(emptyList<String>())
+                runCatching { ctx.assets.list(ROOT) }
+                    .getOrNull()
+                    ?.toList()
+                    ?: emptyList<String>()
             for (pack in packs) {
                 // A file where a directory was expected is not a pack.
                 if (pack.contains('.')) continue
                 val skillNames: List<String> =
-                    runCatching { ctx.assets.list("$ROOT/$pack").toList() }
-                        .getOrDefault(emptyList<String>())
+                    runCatching { ctx.assets.list("$ROOT/$pack") }
+                        .getOrNull()
+                        ?.toList()
+                        ?: emptyList<String>()
                 for (skill in skillNames) {
                     if (skill.contains('.')) continue
                     val path = "$ROOT/$pack/$skill/SKILL.md"
@@ -112,7 +118,10 @@ object BpySkills {
         val out = mutableListOf<String>()
         fun walk(path: String) {
             val entries: List<String> =
-                runCatching { ctx.assets.list(path).toList() }.getOrDefault(emptyList<String>())
+                runCatching { ctx.assets.list(path) }
+                    .getOrNull()
+                    ?.toList()
+                    ?: emptyList<String>()
             for (entry in entries) {
                 val child = "$path/$entry"
                 // A folder inside a folder is listed as an entry with no extension; a
