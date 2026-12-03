@@ -774,7 +774,7 @@ def _import_scene_gltf(path):
 def import_glb(path):
     """Brings an outside model into this scene so it can be edited."""
     objs = _import_scene_gltf(path)
-    log("[import] %s: %d mesh object(s)" % (os.path.basename(path), len(objs)))
+    print("[import] %s: %d mesh object(s)" % (os.path.basename(path), len(objs)))
     return objs
 
 
@@ -871,7 +871,7 @@ def sculpt_stroke(obj, center, radius, direction=None, strength=0.5, mode="DRAW"
     if mode == "SMOOTH":
         smooth_mesh(obj, iterations=1, factor=0.5)
     me.update()
-    log("[sculpt] %s %s: %d vertex/vertices moved" % (mode, obj.name, moved))
+    print("[sculpt] %s %s: %d vertex/vertices moved" % (mode, obj.name, moved))
     return moved
 
 
@@ -909,7 +909,7 @@ def sculpt_from_image(obj, image_path, strength=0.1, midlevel=0.5):
         from PIL import Image
         img = Image.open(image_path).convert("L")
     except Exception as ex:
-        log("[sculpt_from_image] PIL is not available: %s" % ex)
+        print("[sculpt_from_image] PIL is not available: %s" % ex)
         return 0
     w, h = img.size
     data = list(img.getdata())
@@ -931,7 +931,7 @@ def sculpt_from_image(obj, image_path, strength=0.1, midlevel=0.5):
         v.co += n * (level * strength)
         moved += 1
     me.update()
-    log("[sculpt_from_image] %s: %d vertex/vertices moved by the picture" % (obj.name, moved))
+    print("[sculpt_from_image] %s: %d vertex/vertices moved by the picture" % (obj.name, moved))
     return moved
 
 
@@ -1259,10 +1259,10 @@ def restore_last_model():
     import os
     path = _find_last_model()
     if not path:
-        log("[restore] no model on disk to bring back")
+        print("[restore] no model on disk to bring back")
         return False
     bpy.ops.import_scene.gltf(filepath=path)
-    log("[restore] brought back %s" % os.path.basename(path))
+    print("[restore] brought back %s" % os.path.basename(path))
     return True
 
 '''
