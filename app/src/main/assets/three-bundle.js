@@ -47755,4 +47755,6 @@ void main() {
   window.THREE = three_module_exports;
   window.OrbitControls = OrbitControls;
   window.GLTFLoader = GLTFLoader;
+  window.THREE.OrbitControls = OrbitControls;
+  window.THREE.GLTFLoader = GLTFLoader;
 })();

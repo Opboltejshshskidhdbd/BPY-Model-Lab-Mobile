@@ -63,6 +63,23 @@
   </div>
 
   <script>
+    // Any failure in here leaves a black screen with nothing to say why. The message is
+    // kept where the app can read it and shown on the badge, so the cause is visible
+    // instead of guessed at.
+    window.__bpyError = null;
+    window.__bpyLog = [];
+    function noteError(message) {
+      window.__bpyError = String(message);
+      var badge = document.getElementById('stats-text');
+      if (badge) { badge.innerText = "Viewport error: " + String(message).slice(0, 120); badge.style.color = "#E15B4E"; }
+    }
+    window.addEventListener('error', function (e) {
+      noteError((e.message || 'unknown error') + (e.lineno ? ' (line ' + e.lineno + ')' : ''));
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+      noteError('Promise rejected: ' + (e.reason && e.reason.message ? e.reason.message : e.reason));
+    });
+
     let scene, camera, renderer, controls, currentMeshGroup, gridHelper, refFigure;
     let isWireframeMode = false;
     let isAutoRotating = false;
@@ -102,7 +119,7 @@
         renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true, powerPreference: "high-performance" });
         renderer.setClearColor(0x090807, 1.0);
       } catch (e) {
-        document.getElementById('stats-text').innerText = "WebGL Error: " + e.message;
+        noteError("WebGL: " + e.message);
         return;
       }
 

@@ -428,6 +428,36 @@ class McpTools(private val context: Context) {
      * were put on disk where Python can load them, what the last crash said, and whether
      * the engine process is running right now.
      */
+    /**
+     * The viewport's own error, if it has one.
+     *
+     * The viewport is a page of JavaScript in a WebView, and when it fails it fails
+     * silently: a black screen and nothing to say why. The page keeps the message, and
+     * this reads it. It has to be asked for on the main thread, because that is the only
+     * thread allowed to talk to the WebView.
+     */
+    private fun viewportError(): String {
+        val view = McpState.webView ?: return "no viewport is open"
+        var answer = "the viewport has not reported anything"
+        val latch = CountDownLatch(1)
+        Handler(Looper.getMainLooper()).post {
+            try {
+                view.evaluateJavascript(
+                    "(function(){return window.__bpyError ? String(window.__bpyError) : '';})();"
+                ) { value ->
+                    val text = value?.trim('"')?.trim()
+                    answer = if (text.isNullOrBlank()) "no error — the viewport loaded" else text
+                    latch.countDown()
+                }
+            } catch (e: Throwable) {
+                answer = "could not ask the viewport: ${e.message}"
+                latch.countDown()
+            }
+        }
+        latch.await(3, TimeUnit.SECONDS)
+        return answer
+    }
+
     private fun diagnostics(): String {
         val files = context.filesDir
         val nativeDir = context.applicationInfo.nativeLibraryDir
@@ -463,6 +493,9 @@ class McpTools(private val context: Context) {
             }
             append("display over other apps allowed: ")
             append(canDrawOverlays()).append('\n')
+            append("viewport: ")
+            append(viewportError())
+            append('\n')
             append("app on screen right now: ")
             append(McpState.appInForeground.get()).append('\n')
             append("last crash: ")

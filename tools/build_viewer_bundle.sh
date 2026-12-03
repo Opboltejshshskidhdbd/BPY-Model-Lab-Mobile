@@ -24,9 +24,16 @@ cat > three-entry.js <<'ENTRY'
 import * as THREE from './three.module.js';
 import { OrbitControls } from './addons/controls/OrbitControls.js';
 import { GLTFLoader } from './addons/loaders/GLTFLoader.js';
+
+// Both ways of reaching them, because the addons are not part of Three.js itself and
+// a call to THREE.OrbitControls would otherwise fail with "is not a constructor".
+// The assignments go through the global object: an imported namespace cannot be
+// assigned to directly.
 window.THREE = THREE;
 window.OrbitControls = OrbitControls;
 window.GLTFLoader = GLTFLoader;
+window.THREE.OrbitControls = OrbitControls;
+window.THREE.GLTFLoader = GLTFLoader;
 ENTRY
 
 npx --yes esbuild@0.25.0 three-entry.js --bundle --format=iife \
