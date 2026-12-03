@@ -70,15 +70,16 @@ object BpySkills {
                     ?.toList()
                     ?: emptyList<String>()
             for (pack in packs) {
-                // A file where a directory was expected is not a pack.
-                if (pack.contains('.')) continue
+                // A pack is a folder. A file at this level is not, however its name is
+                // spelled, and a folder's name may itself carry a full stop.
+                if (!isFolder(ctx, "$ROOT/$pack")) continue
                 val skillNames: List<String> =
                     runCatching { ctx.assets.list("$ROOT/$pack") }
                         .getOrNull()
                         ?.toList()
                         ?: emptyList<String>()
                 for (skill in skillNames) {
-                    if (skill.contains('.')) continue
+                    if (!isFolder(ctx, "$ROOT/$pack/$skill")) continue
                     val path = "$ROOT/$pack/$skill/SKILL.md"
                     val text = try {
                         ctx.assets.open(path).bufferedReader().use { it.readText() }
@@ -110,6 +111,16 @@ object BpySkills {
     }
 
     /**
+     * Whether an asset path is a folder.
+     *
+     * The asset manager does not say. Listing a file returns an empty array rather than
+     * an error on some versions of Android, so the only reliable test is to try opening
+     * it: a file opens, a folder does not.
+     */
+    private fun isFolder(ctx: Context, path: String): Boolean =
+        runCatching { ctx.assets.open(path).close() }.isFailure
+
+    /**
      * Every file under a folder in the assets, as paths relative to the assets root.
      *
      * The asset manager lists one folder at a time, so a skill's tree is walked by hand.
@@ -124,11 +135,7 @@ object BpySkills {
                     ?: emptyList<String>()
             for (entry in entries) {
                 val child = "$path/$entry"
-                // A folder inside a folder is listed as an entry with no extension; a
-                // file has one. The manager does not say which is which, so a folder is
-                // detected by trying to list it.
-                val listed: Array<String>? = runCatching { ctx.assets.list(child) }.getOrNull()
-                if (listed != null) {
+                if (isFolder(ctx, child)) {
                     walk(child)
                 } else {
                     out.add(child)
