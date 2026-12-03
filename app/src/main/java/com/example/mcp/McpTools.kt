@@ -68,7 +68,7 @@ class McpTools(private val context: Context) {
 
     fun list(): JSONArray = JSONArray()
         .put(tool("bpy_helpers", "List the helper functions available to every script (cube, sweep, loft, make_pbr and the rest) and the procedural PBR material kinds.", schema()))
-        .put(tool("bpy_run_script", "Run Blender Python on the phone. Pass a full script, or a scriptId from the library. Returns vertex and face counts, the logs and a link to the exported GLB. This can take minutes on a heavy model.", schema(
+        .put(tool("bpy_run_script", "Run Blender Python on the phone. Pass a full script, or a scriptId from the library. Returns vertex and face counts, the logs and a link to the exported GLB. This can take minutes on a heavy model. Pass model=true to have the model from the last run put back into the scene first, which is what a script that edits or sculpts what is already there needs.", schema(
             "script" to str("Blender Python to run"),
             "scriptId" to num("A saved script id from bpy_list_scripts"),
             "title" to str("Optional title to save this script under in the library")
@@ -245,7 +245,12 @@ class McpTools(private val context: Context) {
             NativeBlenderEngine.foregroundApp(context)
             Thread.sleep(500)
 
-            var result = runBlocking { NativeBlenderEngine.execute(context, script) }
+            // A script that works on the model that is already there is told to have it
+            // put back first. Every run of the engine starts from an empty scene.
+            val withModel = if (args.optBoolean("model", false)) restoreLastModel() else ""
+            var result = runBlocking {
+                NativeBlenderEngine.execute(context, withModel + script)
+            }
 
             // The first attempt is made with the app wherever it happens to be. If the
             // engine was never even started, the phone refused to let an app in the
@@ -885,9 +890,10 @@ class McpTools(private val context: Context) {
     private fun analyse(args: JSONObject): JSONObject {
         val script = buildString {
             append("import bpy\n")
+            append(restoreLastModel())
             append("objs = [o for o in bpy.context.scene.objects if o.type == 'MESH']\n")
             append("if not objs:\n")
-            append("    raise RuntimeError('There is no model in this scene yet.')\n")
+            append("    raise RuntimeError('There is no model in this scene yet. Build one first, or run bpy_run_script with model=true.')\n")
             append("biggest = max(objs, key=lambda o: len(o.data.vertices))\n")
             val ref = args.optString("referenceImage", "")
             append("print(analyse_model(biggest")
@@ -916,9 +922,10 @@ class McpTools(private val context: Context) {
         val cells = args.optInt("cells", 10).coerceIn(4, 24)
         val script = buildString {
             append("import bpy\n")
+            append(restoreLastModel())
             append("objs = [o for o in bpy.context.scene.objects if o.type == 'MESH']\n")
             append("if not objs:\n")
-            append("    raise RuntimeError('There is no model in this scene yet.')\n")
+            append("    raise RuntimeError('There is no model in this scene yet. Build one first, or run bpy_run_script with model=true.')\n")
             when (mode) {
                 "voxels" -> append("print(voxel_slices(objs, cells=$cells))\n")
                 "obj" -> append("print(quantized_obj(objs))\n")
@@ -1099,10 +1106,15 @@ class McpTools(private val context: Context) {
             }
             // The script's own folder goes on the path, so its imports of its siblings
             // resolve, and the script is run from there.
+            // The model goes back into the scene first, because a skill script that
+            // checks or sculpts something needs something to check or sculpt.
+            val withModel = if (args.optBoolean("model", true)) restoreLastModel() else ""
             val result = runBlocking {
                 NativeBlenderEngine.execute(
                     context,
-                    "import sys\n" +
+                    "import bpy\n" +
+                        withModel +
+                        "import sys\n" +
                         "sys.path.insert(0, r'${target.parentFile.absolutePath}')\n" +
                         "runpy = __import__('runpy')\n" +
                         "runpy.run_path(r'${target.absolutePath}', run_name='__main__')\n"
@@ -1125,6 +1137,26 @@ class McpTools(private val context: Context) {
         } catch (e: Throwable) {
             textResult("The script could not be run: ${e.message}", isError = true)
         }
+    }
+
+    /**
+     * Puts the last model back into the scene before a script runs.
+     *
+     * Every run of the engine starts from an empty scene, which is right for a script
+     * that builds a model from nothing but useless for a script that works on the model
+     * that is already there. The quality-assurance script wants a mesh to check, the
+     * sculpting script wants something to sculpt, and a report wants something to
+     * describe. The last model is kept in the app's cache, so it can be brought back.
+     *
+     * Returns the line to put at the top of a script, or an empty string when there is
+     * no model to bring back.
+     */
+    private fun restoreLastModel(): String {
+        val path = McpState.lastModelPath.value
+        if (path.isNullOrBlank()) return ""
+        val file = File(path)
+        if (!file.exists()) return ""
+        return "bpy.ops.import_scene.gltf(filepath=${org.json.JSONObject.quote(path)})\n"
     }
 
     private fun jsonQuote(value: String): String = org.json.JSONObject.quote(value)
