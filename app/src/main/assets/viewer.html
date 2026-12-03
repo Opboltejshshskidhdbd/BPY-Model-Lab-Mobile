@@ -87,6 +87,18 @@
     // is kept here and applied as soon as the stage exists.
     var pendingLoad = null;
     var stageReady = false;
+
+    // The scene is described to whoever is asking about it: the connector reports it,
+    // and it is the only way to tell a model that is out of frame from a model that was
+    // never added.
+    window.__bpy = {
+      stageReady: function () { return stageReady; },
+      scene: function () { return scene; },
+      camera: function () { return camera; },
+      group: function () { return currentMeshGroup; },
+      renderer: function () { return renderer; },
+      error: function () { return window.__bpyError; }
+    };
     let isWireframeMode = false;
     let isAutoRotating = false;
     let isGridVisible = true;

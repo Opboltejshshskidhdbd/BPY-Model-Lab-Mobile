@@ -95,6 +95,7 @@ class McpTools(private val context: Context) {
             "cells" to num("How many cells across and deep, for the voxel mode. Default 10.")
         )))
         .put(tool("bpy_list_skills", "List the skill library: one line per skill, saying what it is for. Read this before building anything unfamiliar, then fetch the one you need.", schema()))
+        .put(tool("bpy_viewport_info", "What the phone's viewport is actually showing: whether the stage is ready, how many objects it holds, where the camera is, how big the model is on screen, and what the renderer last drew. Call this when a model has been built but nothing appears, to tell a model that is out of frame from a model that was never added.", schema()))
         .put(tool("bpy_render_preview", "Render the model with Blender itself and get the picture back. This is not the phone's viewport: it is Blender's own renderer, with its own materials, lights and colour management, so it is what the model will look like anywhere else. Slower than the viewport and far more truthful about glass, metal and anything else that depends on a real renderer.", schema(
             "view" to str("iso, front, side or top. Default iso."),
             "samples" to num("How many samples to render with. Default 24; fewer is faster and rougher.")
@@ -146,6 +147,7 @@ class McpTools(private val context: Context) {
         "bpy_analyze_model" -> analyse(args)
         "bpy_set_view" -> setView(args)
         "bpy_render_preview" -> renderPreview(args)
+        "bpy_viewport_info" -> textResult(viewportInfo())
         "bpy_guide" -> textResult(guide())
         "bpy_clear_cache" -> clearCache()
         "bpy_stop" -> {
@@ -1241,6 +1243,50 @@ class McpTools(private val context: Context) {
         )).apply {
             put("bytes", bytes.size)
         }
+    }
+
+    /**
+     * The viewport's own account of itself.
+     *
+     * The page keeps a small description of its state, and this asks for it. It is the
+     * difference between "the model is not there" and "the model is there and the
+     * camera is looking at the wrong part of it", which look identical from outside.
+     */
+    private fun viewportInfo(): String {
+        val view = McpState.webView ?: return "no viewport is open"
+        var answer = "the viewport did not answer"
+        val latch = CountDownLatch(1)
+        Handler(Looper.getMainLooper()).post {
+            try {
+                view.evaluateJavascript(
+                    "(function(){try{var b=window.__bpy;if(!b)return 'the viewer did not expose itself';" +
+                        "var o={stageReady:b.stageReady(),error:b.error()};" +
+                        "var s=b.scene(),c=b.camera(),g=b.group(),r=b.renderer();" +
+                        "o.sceneChildren=s?s.children.length:-1;o.groupChildren=g?g.children.length:-1;" +
+                        "if(c){o.camera=[+c.position.x.toFixed(2),+c.position.y.toFixed(2),+c.position.z.toFixed(2)];" +
+                        "o.near=+c.near.toFixed(4);o.far=+c.far.toFixed(1);o.fov=c.fov;}" +
+                        "if(r){o.renderCalls=r.info.render.calls;o.triangles=r.info.render.triangles;" +
+                        "o.canvas=[r.domElement.width,r.domElement.height];}" +
+                        "if(g&&g.children.length){var m=g.children[0];o.firstChild=m.name||m.type;o.visible=m.visible;" +
+                        "var box=new THREE.Box3().setFromObject(g);" +
+                        "o.boxMin=[+box.min.x.toFixed(3),+box.min.y.toFixed(3),+box.min.z.toFixed(3)];" +
+                        "o.boxMax=[+box.max.x.toFixed(3),+box.max.y.toFixed(3),+box.max.z.toFixed(3)];" +
+                        "if(m.material){o.material=m.material.type;o.opacity=m.material.opacity;" +
+                        "o.transparent=m.material.transparent;o.color=m.material.color?m.material.color.getHexString():'';" +
+                        "o.metalness=m.material.metalness;o.roughness=m.material.roughness;}}" +
+                        "return JSON.stringify(o);}catch(e){return 'probe failed: '+e.message;}})();"
+                ) { value ->
+                    answer = value?.trim('"')?.replace("\\n", "
+") ?: "no answer"
+                    latch.countDown()
+                }
+            } catch (e: Throwable) {
+                answer = "could not ask the viewport: ${e.message}"
+                latch.countDown()
+            }
+        }
+        latch.await(5, TimeUnit.SECONDS)
+        return answer
     }
 
     private fun jsonQuote(value: String): String = org.json.JSONObject.quote(value)
