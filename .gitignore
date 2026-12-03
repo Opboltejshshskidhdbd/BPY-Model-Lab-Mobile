@@ -38,3 +38,12 @@ package-lock.json
 # binaries that nobody can use in the source tree.
 .apkx/
 *.dex
+
+# The skill packs as they were downloaded. Their contents are extracted into
+# app/src/main/assets/skills/, so keeping the archives would double the repository
+# for nothing. The packs are public and can be fetched again from their own repositories.
+.claude/skills/Real Skills/*.zip
+
+# A working note kept at the project root while the photo-to-3D feature was being
+# planned. The plan itself lives in the documentation now.
+Pasted content.txt
