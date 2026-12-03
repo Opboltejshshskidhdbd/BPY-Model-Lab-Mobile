@@ -1201,11 +1201,15 @@ fun ViewportControlsOverlay(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.Top
         ) {
+            // The scale figure is a Roblox-sized mannequin. The app is not only for
+            // Roblox any more, so the button is not shown; the figure and the code that
+            // draws it are still here, and the toggle comes back when it is wanted.
             ViewportToggle(
                 icon = Icons.Outlined.Person,
                 label = "Scale",
                 on = showRefDummy,
-                onClick = onToggleRefDummy
+                onClick = onToggleRefDummy,
+                visible = false
             )
             ViewportToggle(
                 icon = Icons.Outlined.GridOn,
@@ -1260,8 +1264,11 @@ private fun ViewportToggle(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     on: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    /** A control that is not wanted on the screen yet, but is not thrown away either. */
+    visible: Boolean = true
 ) {
+    if (!visible) return
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         FilledTonalIconButton(
             onClick = onClick,

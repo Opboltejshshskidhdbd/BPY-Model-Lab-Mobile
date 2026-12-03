@@ -81,6 +81,12 @@
     });
 
     let scene, camera, renderer, controls, currentMeshGroup, gridHelper, refFigure;
+
+    // A model can be handed over before the stage has been built, if the page is still
+    // loading. Dropping it would leave the screen black with nothing to say why, so it
+    // is kept here and applied as soon as the stage exists.
+    var pendingLoad = null;
+    var stageReady = false;
     let isWireframeMode = false;
     let isAutoRotating = false;
     let isGridVisible = true;
@@ -117,7 +123,9 @@
         // as the frame is presented — so the connector's screenshot of the viewport was
         // always black.
         renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true, powerPreference: "high-performance" });
-        renderer.setClearColor(0x090807, 1.0);
+        // The grey of Blender's own viewport, rather than near-black: a model that is
+        // dark reads against it, and the flat black made every unlit side disappear.
+        renderer.setClearColor(0x3B3B3D, 1.0);
       } catch (e) {
         noteError("WebGL: " + e.message);
         return;
@@ -128,8 +136,11 @@
       // actually changes, so the sharper image costs nothing while the scene is at rest.
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.1;
+      // AgX is the colour transform Blender itself uses since 4.0: highlights roll off
+      // instead of clipping to white, and a bright metal or a glass keeps its colour.
+      if (THREE.AgXToneMapping !== undefined) renderer.toneMapping = THREE.AgXToneMapping;
+      else renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.0;
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFShadowMap;
       container.appendChild(renderer.domElement);
@@ -205,6 +216,8 @@
 
       // Stud/Meter Grid Ground (offset slightly below origin to prevent z-fighting with models)
       gridHelper = new THREE.GridHelper(14, 28, 0xF57921, 0x3A3128);
+      gridHelper.material.transparent = true;
+      gridHelper.material.opacity = 0.55;
       gridHelper.position.y = -0.005;
       gridHelper.material.depthWrite = true;
       gridHelper.renderOrder = -1;
@@ -221,6 +234,14 @@
       window.addEventListener('resize', onResize);
       // Draw the empty stage once so the viewport is never a blank panel.
       requestRender();
+
+      // The stage exists, so anything that arrived early can be shown now.
+      stageReady = true;
+      if (pendingLoad) {
+        var job = pendingLoad; pendingLoad = null;
+        if (job.kind === 'url') loadGlbUrlImpl(job.value);
+        else loadGlbBase64Impl(job.value);
+      }
 
       // Notify Android that WebGL viewer is active
       if (window.AndroidBridge && window.AndroidBridge.onViewerReady) {
@@ -338,7 +359,16 @@
     // became a fourteen-megabyte string, and that string was built and copied on the UI
     // thread before it ever reached the renderer. Reading the file instead means the
     // bytes never become a string at all.
-    window.loadGlbUrl = function(url) {
+    window.loadGlbUrl = function (url) {
+      if (!stageReady) { pendingLoad = { kind: 'url', value: url }; return; }
+      loadGlbUrlImpl(url);
+    };
+    window.loadGlbBase64 = function (b64) {
+      if (!stageReady) { pendingLoad = { kind: 'base64', value: b64 }; return; }
+      loadGlbBase64Impl(b64);
+    };
+
+    function loadGlbUrlImpl(url) {
       try {
         const loader = new THREE.GLTFLoader();
         loader.load(url, function(gltf) {
@@ -396,7 +426,7 @@
     };
 
     // Load GLB via ArrayBuffer
-    window.loadGlbBase64 = function(base64Data) {
+    function loadGlbBase64Impl(base64Data) {
       try {
         let b64 = base64Data;
         if (b64.indexOf(',') > -1) {
