@@ -1222,26 +1222,36 @@ def quantized_obj(objs, max_vertices=500):
 def _find_last_model():
     """The newest exported model on disk, or None.
 
-    The engine clears its own output directory at the start of every run, so a file
-    named in advance is not a thing to rely on. The model that was built last is found
-    by looking, and the newest one wins.
+    The engine works in its own output directory, which is a different place from the
+    one the app keeps its models in, and the exact layout depends on the build. Rather
+    than counting parent directories, the search walks up from where the engine is
+    working and looks for a model folder at every level, so it finds the model however
+    the directories are arranged.
+
+    The engine also clears its own output directory at the start of every run, so a file
+    named in advance is not something to rely on.
     """
     import glob
     import os
 
-    roots = [
-        os.path.join(os.getcwd(), "..", "viewer"),
-        os.path.join(os.getcwd(), "..", "..", "cache", "viewer"),
-        os.getcwd(),
-    ]
+    here = os.path.abspath(os.getcwd())
+    roots = []
+    for _ in range(5):
+        roots.append(os.path.join(here, "viewer"))
+        roots.append(os.path.join(here, "cache", "viewer"))
+        here = os.path.dirname(here)
+
     found = []
     for root in roots:
+        if not os.path.isdir(root):
+            continue
         for path in glob.glob(os.path.join(root, "*.glb")):
             try:
                 found.append((os.path.getmtime(path), path))
             except OSError:
                 pass
     if not found:
+        print("[restore] looked for a model in: " + ", ".join(roots[:4]))
         return None
     found.sort()
     return found[-1][1]
