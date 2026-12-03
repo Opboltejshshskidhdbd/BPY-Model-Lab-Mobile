@@ -1,0 +1,185 @@
+package com.example.ai
+
+import android.content.Context
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * The skill library, read from the app's own assets.
+ *
+ * A skill is a piece of knowledge that is worth having but not worth carrying in every
+ * request. The library holds forty-six of them: how to sculpt, how to rig, how to keep a
+ * mesh from falling apart, how to get a product shot right. Some carry Python that the
+ * engine can run.
+ *
+ * The way they are used is progressive disclosure, the same way a code assistant uses
+ * its own skills. The name and one line of every skill go into the system prompt, which
+ * is a few hundred words. The body of a skill is only read when the request is about
+ * that skill, so the model is given the knowledge it needs and not the knowledge it does
+ * not.
+ */
+object BpySkills {
+
+    /** One skill: what it is called, when it applies, and the whole of its instructions. */
+    data class Skill(
+        val name: String,
+        val description: String,
+        val body: String,
+        val pack: String,
+        val scripts: List<String>
+    )
+
+    private const val ROOT = "skills"
+
+    /** Words too common to mean anything when matching a request against a description. */
+    private val NOISE = setOf(
+        "this", "that", "with", "from", "when", "using", "into", "make", "uses", "your",
+        "their", "them", "they", "for", "and", "the", "you", "are", "not", "any", "all",
+        "use", "via", "per", "its", "has", "was", "can", "how", "what", "does", "each"
+    )
+
+    @Volatile private var context: Context? = null
+    private val cache = AtomicReference<List<Skill>?>(null)
+
+    /** Called once when the app starts. Safe to call again. */
+    fun init(appContext: Context) {
+        if (context == null) context = appContext.applicationContext
+    }
+
+    /** Throws away the scan, so a newly installed skill can be picked up. */
+    fun clearCache() {
+        cache.set(null)
+    }
+
+    /** Every skill, read once and kept. */
+    fun all(): List<Skill> {
+        cache.get()?.let { return it }
+        val ctx = context ?: return emptyList()
+        val found = mutableListOf<Skill>()
+        try {
+            for (pack in ctx.assets.list(ROOT).orEmpty()) {
+                // A file where a directory was expected is not a pack.
+                if (pack.contains('.')) continue
+                for (skill in ctx.assets.list("$ROOT/$pack").orEmpty()) {
+                    if (skill.contains('.')) continue
+                    val path = "$ROOT/$pack/$skill/SKILL.md"
+                    val text = try {
+                        ctx.assets.open(path).bufferedReader().use { it.readText() }
+                    } catch (_: Throwable) {
+                        continue
+                    }
+                    val parsed = parse(text) ?: continue
+                    val scripts = try {
+                        ctx.assets.list("$ROOT/$pack/$skill/scripts").orEmpty()
+                            .filter { it.endsWith(".py") }
+                            .map { "$ROOT/$pack/$skill/scripts/$it" }
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                    found.add(Skill(parsed.name, parsed.description, parsed.body, pack, scripts))
+                }
+            }
+        } catch (_: Throwable) {
+            return emptyList()
+        }
+        val sorted = found.sortedBy { it.name.lowercase() }
+        cache.set(sorted)
+        return sorted
+    }
+
+    /**
+     * The one-line list of every skill.
+     *
+     * This is what the model sees before it knows what the request is, so it is kept to a
+     * name and a short description. Everything else waits until the request earns it.
+     */
+    fun manifest(): String {
+        val skills = all()
+        if (skills.isEmpty()) return ""
+        return skills.joinToString("\n") { "- ${it.name}: ${it.description.take(120)}" }
+    }
+
+    /**
+     * The skills a request is actually about.
+     *
+     * A skill scores on the words its name and description share with the request. The
+     * words that appear in every description are ignored, because they match every
+     * request and would make the choice meaningless.
+     */
+    fun select(request: String, limit: Int = 2): List<Skill> {
+        val skills = all()
+        if (skills.isEmpty()) return emptyList()
+        val asked = request.lowercase().split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 4 && it !in NOISE }
+            .toSet()
+        if (asked.isEmpty()) return emptyList()
+        return skills.map { skill ->
+            val words = (skill.name + " " + skill.description).lowercase()
+                .split(Regex("[^a-z0-9]+"))
+                .filter { it.length >= 4 && it !in NOISE }
+                .toSet()
+            var score = 0
+            for (word in words) if (word in asked) score += 2
+            // A word in the name is a stronger signal than one in the description.
+            for (word in skill.name.lowercase().split(Regex("[^a-z0-9]+"))) {
+                if (word.length >= 4 && word in asked) score += 3
+            }
+            skill to score
+        }.filter { it.second > 0 }
+            .sortedByDescending { it.second }
+            .take(limit)
+            .map { it.first }
+    }
+
+    /** The whole of one skill, by name. */
+    fun body(name: String): String? {
+        val wanted = name.trim().lowercase()
+        return all().firstOrNull { it.name.lowercase() == wanted }?.body
+    }
+
+    /** The asset paths of a skill's Python, so they can be copied out and run in Blender. */
+    fun scriptsFor(name: String): List<String> {
+        val wanted = name.trim().lowercase()
+        return all().firstOrNull { it.name.lowercase() == wanted }?.scripts.orEmpty()
+    }
+
+    /** A skill and everything it says, ready to be put in a prompt. */
+    fun section(name: String): String? {
+        val skill = all().firstOrNull { it.name.trim().lowercase() == name.trim().lowercase() } ?: return null
+        val text = StringBuilder()
+        text.append("### Skill: ").append(skill.name).append("\n\n")
+        text.append(skill.body)
+        if (skill.scripts.isNotEmpty()) {
+            text.append("\n\nScripts you can run in the engine:\n")
+            skill.scripts.forEach { text.append("- ").append(it).append('\n') }
+        }
+        return text.toString()
+    }
+
+    // -------------------------------------------------------------------------
+    // Frontmatter
+    // -------------------------------------------------------------------------
+
+    private data class Parsed(val name: String, val description: String, val body: String)
+
+    private fun parse(text: String): Parsed? {
+        if (!text.trimStart().startsWith("---")) return null
+        val end = text.indexOf("\n---", 3)
+        if (end < 0) return null
+        val head = text.substring(3, end)
+        val body = text.substring(end + 4).trim()
+        var name = ""
+        var description = ""
+        for (line in head.lines()) {
+            val colon = line.indexOf(':')
+            if (colon <= 0) continue
+            val key = line.substring(0, colon).trim().lowercase()
+            val value = line.substring(colon + 1).trim().trim('"', '\'')
+            when (key) {
+                "name" -> name = value
+                "description" -> description = value
+            }
+        }
+        if (name.isBlank() || description.isBlank()) return null
+        return Parsed(name, description, body)
+    }
+}

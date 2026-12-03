@@ -68,7 +68,14 @@
       iso: { dir: [1, 0.82, 1], up: [0, 1, 0] },
       front: { dir: [0, 0.12, 1], up: [0, 1, 0] },
       side: { dir: [1, 0.12, 0], up: [0, 1, 0] },
-      top: { dir: [0, 1, 0.001], up: [0, 0, 1] }
+      top: { dir: [0, 1, 0.001], up: [0, 0, 1] },
+      back: { dir: [0, 0.12, -1], up: [0, 1, 0] },
+      left: { dir: [-1, 0.12, 0], up: [0, 1, 0] },
+      right: { dir: [1, 0.12, 0], up: [0, 1, 0] },
+      // Close in, so a face or a detail is large enough to read. A model photographed
+      // from far enough away to fit the whole thing loses every detail on it.
+      close: { dir: [0.4, 0.3, 1], up: [0, 1, 0], distance: 0.45 },
+      bottom: { dir: [0, -1, 0.001], up: [0, 0, -1] }
     };
 
     function init() {
@@ -313,14 +320,23 @@
                 }
               }
               if (child.material) {
-                child.material.transparent = false;
-                child.material.opacity = 1.0;
-                child.material.depthWrite = true;
-                child.material.depthTest = true;
-                child.material.side = THREE.DoubleSide;
+                // Materials are left exactly as Blender wrote them. The engine produces
+                // correct Principled BSDF materials; the viewer's job is to display
+                // them, not to reinterpret them. Forcing transparency, opacity or side
+                // on every material is what turned glass into a sheet of white card,
+                // and no per-material fix would ever cover the whole Principled shader.
+                //
+                // The only adjustment is a plane's side, and only for a plane: a plane
+                // is a single surface, so it has to be visible from both sides of a
+                // window to be looked through. Solid meshes keep whatever side they
+                // came with.
+                if (child.geometry && child.geometry.type === 'PlaneGeometry') {
+                  child.material.side = THREE.DoubleSide;
+                }
                 if (isWireframeMode) {
                   child.material.wireframe = true;
                 }
+                child.material.needsUpdate = true;
               }
             }
           });
@@ -373,14 +389,23 @@
                 }
               }
               if (child.material) {
-                child.material.transparent = false;
-                child.material.opacity = 1.0;
-                child.material.depthWrite = true;
-                child.material.depthTest = true;
-                child.material.side = THREE.DoubleSide;
+                // Materials are left exactly as Blender wrote them. The engine produces
+                // correct Principled BSDF materials; the viewer's job is to display
+                // them, not to reinterpret them. Forcing transparency, opacity or side
+                // on every material is what turned glass into a sheet of white card,
+                // and no per-material fix would ever cover the whole Principled shader.
+                //
+                // The only adjustment is a plane's side, and only for a plane: a plane
+                // is a single surface, so it has to be visible from both sides of a
+                // window to be looked through. Solid meshes keep whatever side they
+                // came with.
+                if (child.geometry && child.geometry.type === 'PlaneGeometry') {
+                  child.material.side = THREE.DoubleSide;
+                }
                 if (isWireframeMode) {
                   child.material.wireframe = true;
                 }
+                child.material.needsUpdate = true;
               }
             }
           });
@@ -419,9 +444,11 @@
 
       const radius = Math.max(size.length() * 0.5, 0.2);
       const fov = camera.fov * (Math.PI / 180);
-      const distance = (radius / Math.sin(fov / 2)) * 1.25;
-
       const preset = PRESETS[presetKey] || PRESETS.iso;
+      // A preset may pull the camera in closer than the usual fit, which is how a face
+      // or a small detail gets photographed instead of being lost in the whole model.
+      const distance = (radius / Math.sin(fov / 2)) * 1.25 * (preset.distance || 1);
+
       const dir = new THREE.Vector3(...preset.dir).normalize();
 
       camera.up.set(...preset.up);

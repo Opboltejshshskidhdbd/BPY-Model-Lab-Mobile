@@ -8,6 +8,7 @@ import android.util.Base64
 import com.example.ai.AiServiceFactory
 import com.example.ai.AiSettings
 import com.example.ai.BpyKnowledge
+import com.example.ai.BpySkills
 import com.example.data.db.AppDatabase
 import com.example.data.model.ExecutionResult
 import com.example.data.model.ScriptEntity
@@ -42,12 +43,28 @@ class McpTools(private val context: Context) {
     // The catalogue
     // -------------------------------------------------------------------------
 
-    fun instructions(): String =
-        "This is BPy Model Lab on an Android phone running real headless Blender 5.3. " +
-            "Call bpy_helpers first for the helper library every script can use. " +
-            "Then bpy_run_script with a script to build a model, and read bpy://model.glb for the result. " +
-            "A script is plain Blender Python: bpy, bmesh, mathutils and numpy are available. " +
-            "There are no textures on disk; make_pbr generates them procedurally."
+    fun instructions(): String {
+        val skills = BpySkills.manifest()
+        return buildString {
+            append("This is BPy Model Lab on an Android phone running real headless Blender 5.3. ")
+            append("Call bpy_helpers first for the helper library every script can use. ")
+            append("Then bpy_run_script with a script to build a model, and read bpy://model.glb for the result. ")
+            append("A script is plain Blender Python: bpy, bmesh, mathutils and numpy are available. ")
+            append("There are no textures on disk; make_pbr generates them procedurally.")
+            append("\n\nCall bpy_guide once before you start: it says how the phone behaves, which")
+            append("tool answers which question, and what the phone cannot do. Without it a")
+            append("caller spends a turn discovering each of those.")
+            append("\n\nThe short version: bpy_helpers for the library, bpy_run_script to build,")
+            append("bpy_get_viewport to look (pass an angle, one angle hides half a model),")
+            append("bpy_analyze_model and bpy_describe_scene to judge the result without eyes,")
+            append("bpy_get_skill to read how this kind of work is done here.")
+            if (skills.isNotBlank()) {
+                append("\n\n## Skills on this phone\n")
+                append("Call bpy_get_skill with a skill's name to read how that kind of work is done here.\n")
+                append(skills)
+            }
+        }
+    }
 
     fun list(): JSONArray = JSONArray()
         .put(tool("bpy_helpers", "List the helper functions available to every script (cube, sweep, loft, make_pbr and the rest) and the procedural PBR material kinds.", schema()))
@@ -69,7 +86,25 @@ class McpTools(private val context: Context) {
         .put(tool("bpy_get_status", "Whether the engine is available, whether a run is in progress, and what the last run produced.", schema()))
         .put(tool("bpy_diagnostics", "Report the engine's own state on this phone: whether its runtime is unpacked, whether the native libraries were extracted to disk, what the last crash said, and whether the engine process is running. Use this when a run will not start.", schema()))
         .put(tool("bpy_repair_runtime", "Throw away the unpacked Blender runtime on this phone so the next run unpacks it again from scratch. Use when diagnostics show the runtime present but every run still dies at once — that is what an interrupted first-run extraction looks like. The next run takes two to three minutes.", schema()))
-        .put(tool("bpy_get_viewport", "A PNG screenshot of the app's current 3D viewport, so you can see the model you just made. Only works while the app is on screen.", schema()))
+        .put(tool("bpy_get_viewport", "A PNG screenshot of the app's current 3D viewport, so you can see the model you just made.", schema()))
+        .put(tool("bpy_get_viewport", "A PNG screenshot of the app's current 3D viewport, so you can see the model you just made.", schema()))
+        .put(tool("bpy_analyze_model", "A structural report of the model, written so a reader without eyes can reason about it: size in metres, how many separate pieces it is in, where it is solid and where it is empty from three views, and — if a reference photo is named — exactly where the model's shape disagrees with the photograph. Call this after building anything, and again after changing it.", schema(
+            "referenceImage" to str("Optional. A path on this phone to a photograph of the thing the model is meant to be. Its silhouette is compared with the model's, cell by cell.")
+        )))
+        .put(tool("bpy_describe_scene", "Describe the model in a form a reader without eyes can reason over. mode=scene gives named objects with their size, place and material; mode=voxels gives the model as a stack of horizontal slices, like an MRI scan; mode=obj gives the raw mesh as quantised text, which is only worth it for a model of a few hundred vertices. A picture tells a text model almost nothing about a three-dimensional form; these do.", schema(
+            "mode" to str("scene, voxels or obj. Default scene."),
+            "cells" to num("How many cells across and deep, for the voxel mode. Default 10.")
+        )))
+        .put(tool("bpy_list_skills", "List the skill library: one line per skill, saying what it is for. Read this before building anything unfamiliar, then fetch the one you need.", schema()))
+        .put(tool("bpy_set_view", "Point the viewport camera at one side of the model before photographing it. One angle hides half a model: a face on the far side, a tail crossing the body, the back of a door. Angles: iso, front, side, top, back, left, right, close, bottom. 'close' pulls the camera in so a face or a small detail is big enough to read.", schema(
+            "angle" to str("iso, front, side, top, back, left, right, close or bottom.")
+        )))
+        .put(tool("bpy_guide", "The complete guide to this phone: what it can do, every tool, the helper library, the skills, how a run behaves, and the things that go wrong. Read this once before doing anything else.", schema()))
+        .put(tool("bpy_clear_cache", "Throw away the model files this app has cached. A caller that saves a picture of every attempt fills the phone up, so the cache is trimmed to the newest few anyway; this empties it entirely.", schema()))
+        .put(tool("bpy_stop", "Stop the run in progress. A run is given ten minutes and cannot be interrupted from inside the script, so this is the only way to cut one short.", schema()))
+        .put(tool("bpy_get_skill", "The full instructions of one skill, by name. Use bpy_list_skills to find the name.", schema("name" to str("The skill's name, exactly as listed"))))
+        .put(tool("bpy_import_glb", "Bring an outside model into the scene so it can be edited. Pass a script that imports it with import_glb(path) and edits it, or use bpy_sculpt on the result. A GLB built by photo to 3D is a good candidate: it arrives as scattered parts and import plus voxel_remesh turns it into one solid surface.", schema("script" to str("Blender Python that imports and edits the model"))))
+        .put(tool("bpy_sculpt", "Sculpt the model the way Blender's own brushes do, but headless. One call is one pass. Pass a full script that uses sculpt_stroke, voxel_remesh, smooth_mesh, noise_displace, sculpt_smooth or sculpt_from_image.", schema("script" to str("Blender Python that sculpts the object"))))
 
     private fun tool(name: String, description: String, inputSchema: JSONObject) = JSONObject()
         .put("name", name).put("description", description).put("inputSchema", inputSchema)
@@ -96,7 +131,48 @@ class McpTools(private val context: Context) {
         "bpy_get_status" -> textResult(statusText())
         "bpy_diagnostics" -> textResult(diagnostics())
         "bpy_repair_runtime" -> repairRuntime()
-        "bpy_get_viewport" -> screenshot()
+        "bpy_get_viewport" -> screenshot(args)
+        "bpy_analyze_model" -> analyse(args)
+        "bpy_set_view" -> setView(args)
+        "bpy_guide" -> textResult(guide())
+        "bpy_clear_cache" -> clearCache()
+        "bpy_stop" -> {
+            // The engine is its own process, and a script cannot be interrupted from
+            // inside it, so the process itself is ended. The engine's own Stop button
+            // does the same thing, and the run reports that it was stopped rather than
+            // that it finished.
+            val wasRunning = McpState.running.get() || NativeBlenderEngine.isEngineProcessAlive(context)
+            if (wasRunning) {
+                NativeBlenderEngine.killEngineProcess(context)
+                McpState.stopRequested.set(false)
+            }
+            if (wasRunning) {
+                textResult("The engine has been stopped. The script did not finish, so the model it was building is not available.")
+            } else {
+                textResult("Nothing is running.")
+            }
+        }
+        "bpy_describe_scene" -> describeScene(args)
+        "bpy_list_skills" -> textResult(
+            if (BpySkills.all().isEmpty()) {
+                "There are no skills installed on this phone."
+            } else {
+                BpySkills.manifest()
+            }
+        )
+        "bpy_get_skill" -> {
+            val name = args.optString("name", "")
+            val section = BpySkills.section(name)
+            if (section == null) {
+                textResult(
+                    "No skill called '$name'. Use bpy_list_skills to see the names.",
+                    isError = true
+                )
+            } else {
+                textResult(section)
+            }
+        }
+        "bpy_import_glb", "bpy_sculpt" -> runScript(args)
         else -> textResult("Unknown tool: $name", isError = true)
     }
 
@@ -208,10 +284,47 @@ class McpTools(private val context: Context) {
     private fun generate(args: JSONObject): JSONObject {
         val prompt = args.optString("prompt", "")
         if (prompt.isBlank()) return textResult("Pass a `prompt` describing what to build.", isError = true)
+        // The generation goes through the app's own pipeline, not straight at a provider.
+        // The pipeline is where the design plan is made, where the skill library is read,
+        // and where a cut-off answer is continued and a broken one is repaired. Calling a
+        // provider directly skips all of that, which is how a connector request ended up
+        // with none of the knowledge the app was built to supply.
         val service = AiServiceFactory.getService(AiSettings.selectedProvider())
-        val generated = runBlocking { service.generateBpyScript(prompt) }
-        val code = generated.getOrNull()
-            ?: return textResult("The AI could not write a script: ${generated.exceptionOrNull()?.message}", isError = true)
+        val logs = StringBuilder()
+        // The pipeline talks to a Completer. The provider's plain text call is that
+        // completer: the system prompt and the turns are joined into one prompt, and the
+        // answer comes back as text. Truncation is left to the pipeline, which notices it
+        // from the shape of the script and asks for the rest.
+        val pipeline = com.example.ai.BpyPipeline(object : com.example.ai.Completer {
+            override suspend fun complete(
+                system: String,
+                turns: List<com.example.ai.ChatTurn>,
+                thinking: Boolean,
+                onText: (Int) -> Unit,
+                onThought: (String) -> Unit
+            ): com.example.ai.Completion {
+                val prompt = buildString {
+                    append(system).append("\n\n")
+                    turns.forEach { append(it.content).append("\n\n") }
+                }
+                val result = service.generateText(prompt, thinking)
+                val text = result.getOrNull()
+                    ?: throw IllegalStateException(result.exceptionOrNull()?.message ?: "the provider returned nothing")
+                return com.example.ai.Completion(text, truncated = false)
+            }
+        })
+        val code = runBlocking {
+            pipeline.run(prompt, thinking = true, twoPass = true, onLog = { line ->
+                if (logs.isNotEmpty()) logs.append('\n')
+                logs.append(line)
+            }).getOrNull()
+        }
+        if (code.isNullOrBlank()) {
+            return textResult(
+                "The AI could not write a script." + (if (logs.isNotEmpty()) "\n\n" + logs.toString().take(1200) else ""),
+                isError = true
+            )
+        }
         val forwarded = JSONObject(args.toString()).put("script", code)
         return runScript(forwarded)
     }
@@ -385,6 +498,76 @@ class McpTools(private val context: Context) {
      * the surface has not been rendered; the canvas keeps the last frame it drew, so this
      * works with the phone in a pocket — which is when a connector is most often used.
      */
+    private fun screenshot(args: JSONObject): JSONObject {
+        val angle = args.optString("angle", "")
+        if (angle.isNotBlank()) {
+            setView(JSONObject().put("angle", angle))
+            // Give the camera a frame to settle before the picture is taken.
+            Thread.sleep(350)
+        }
+        return screenshot()
+    }
+
+    /**
+     * Points the viewport's camera at one side of the model.
+     *
+     * The camera lives in the viewer's own script, so this is a JavaScript call on the
+     * WebView, on the main thread, and it needs a frame to take effect before a picture
+     * is taken. It is deliberately separate from taking the picture, because a caller
+     * often wants the angle changed and nothing else.
+     */
+    private fun setView(args: JSONObject): JSONObject {
+        val angle = args.optString("angle", "iso").lowercase()
+        val allowed = listOf("iso", "front", "side", "top", "back", "left", "right", "close", "bottom")
+        if (angle !in allowed) {
+            return textResult(
+                "That is not a known angle. Use one of: ${allowed.joinToString(", ")}.",
+                isError = true
+            )
+        }
+        val view = McpState.webView ?: return textResult(
+            "No viewport is open yet. Run a script first, or open the app.",
+            isError = true
+        )
+        var ok = false
+        val latch = CountDownLatch(1)
+        Handler(Looper.getMainLooper()).post {
+            try {
+                view.evaluateJavascript("window.setCameraPreset(${org.json.JSONObject.quote(angle)});") {
+                    ok = true
+                    latch.countDown()
+                }
+            } catch (_: Throwable) {
+                latch.countDown()
+            }
+        }
+        latch.await(3, TimeUnit.SECONDS)
+        return if (ok) {
+            textResult("The camera is now looking at the $angle of the model. Call bpy_get_viewport to photograph it.")
+        } else {
+            textResult("The viewport did not answer.", isError = true)
+        }
+    }
+
+    /**
+     * Empties the cache of model files.
+     *
+     * Every model built over the connector is written to the cache so the app's viewport
+     * can show it. The cache is trimmed to the newest few on every run, but a caller that
+     * builds many models in a row can still leave a few megabytes behind, and a phone
+     * has not got many to spare.
+     */
+    private fun clearCache(): JSONObject {
+        val dir = File(context.cacheDir, "viewer")
+        var freed = 0L
+        var count = 0
+        dir.listFiles()?.forEach { f ->
+            val size = f.length()
+            if (f.delete()) { freed += size; count++ }
+        }
+        return textResult("Cleared $count file(s) from the model cache, freeing ${freed / 1024} KB.")
+    }
+
     private fun screenshot(): JSONObject {
         val view = McpState.webView
             ?: return textResult("No viewport is open yet.", isError = true)
@@ -424,8 +607,12 @@ class McpTools(private val context: Context) {
             .put("mimeType", "model/gltf-binary"))
         .put(JSONObject().put("uri", HELPERS_URI).put("name", "The BPy helper library")
             .put("mimeType", "text/markdown"))
+        .put(JSONObject().put("uri", GUIDE_URI).put("name", "How to use this phone")
+            .put("mimeType", "text/markdown"))
 
     fun readResource(uri: String): JSONArray = when (uri) {
+        GUIDE_URI -> JSONArray().put(JSONObject().put("uri", uri)
+            .put("mimeType", "text/markdown").put("text", guide()))
         HELPERS_URI -> JSONArray().put(JSONObject().put("uri", uri)
             .put("mimeType", "text/markdown").put("text", helperReference()))
         MODEL_URI -> {
@@ -476,10 +663,38 @@ class McpTools(private val context: Context) {
         append("- jitter(obj, amount=0.03, seed=1)\n")
         append("- mirror_x(obj, name=None, center_x=0.0) — build one side, mirror the other\n\n")
         append("## Materials\n")
-        append("- make_mat(name, color, metallic=0.0, roughness=0.6, emission=None, emission_strength=2.0, alpha=1.0)\n")
+        append("- make_mat(name, color, metallic=0.0, roughness=0.6, emission=None, emission_strength=2.0, alpha=1.0, transmission=0.0, ior=1.45)\n")
+        append("- make_glass(name, color=(0.92,0.96,1.0), roughness=0.04, ior=1.52, thin_wall=False, alpha=1.0) — real glass: transmission, not alpha\n")
         append("- make_pbr(name, kind=\"bumps\", color=(0.5,0.5,0.5), color2=None, metallic=0.0, roughness=0.5, rough_var=0.3, normal_strength=2.0, tiles=(1,1), size=256, seed=1, rotate=False, emission=None, emission_strength=2.0)\n")
         append("  Procedural PBR kinds: leather, brushed, hammered, damascus, scales, wood, stone, weave, carbon, tread, panels, flake, bumps.\n")
-        append("  Textures are generated with numpy at run time, so no image files are needed.\n\n")
+        append("  Textures are generated with numpy at run time, so no image files are needed.\n")
+        append("  ALPHA and TRANSMISSION are different things, and the difference is why a glass\n")
+        append("  window used to arrive as a sheet of white card. alpha fades the surface — leaves,\n")
+        append("  decals, ghosts. transmission lets you see through it — windows, bottles, water.\n")
+        append("  For a single pane use make_glass with thin_wall=True; for a solid block of glass\n")
+        append("  use make_glass without it.\n\n")
+        append("## Sculpting (headless, the way Blender's own brushes work)\n")
+        append("- import_glb(path) — brings an outside model into this scene so it can be edited\n")
+        append("- voxel_remesh(obj, voxel_size=0.05) — scattered parts become one solid, ragged quads become even\n")
+        append("- sculpt_stroke(obj, center, radius, direction=None, strength=0.5, mode=\"DRAW\", falloff=\"SMOOTH\")\n")
+        append("  modes: DRAW (push along normals), INFLATE, GRAB, FLATTEN, SMOOTH\n")
+        append("- smooth_mesh(obj, iterations=3, factor=0.5) — relax the surface\n")
+        append("- sculpt_smooth(obj, radius=None, strength=0.5)\n")
+        append("- noise_displace(obj, scale=2.0, strength=0.05, seed=1) — rock, bark, cloth, skin\n")
+        append("- sculpt_from_image(obj, image_path, strength=0.1, midlevel=0.5) — raises the surface using\n")
+        append("  the brightness of an image as a height map. A reference photo becomes the sculpt,\n")
+        append("  without a vision model.\n\n")
+        append("## Reading your own model back\n")
+        append("- describe_scene(objs, max_objects=24) — named objects with their size, place and material.\n")
+        append("  A text reader reasons over this far better than over a mesh dump.\n")
+        append("- voxel_slices(objs, cells=10) — the model as a stack of horizontal slices, like an MRI scan.\n")
+        append("  This is how a reader without eyes sees a taper, a hole, or a hollow shell.\n")
+        append("- quantized_obj(objs, max_vertices=500) — the raw mesh as quantised text. Only for a model\n")
+        append("  of a few hundred vertices; it refuses anything larger and says so.\n")
+        append("- analyse_model(obj, reference_image=None, cells=22) — a report a reader without eyes can\n")
+        append("  reason about: size in metres, how many separate pieces, where it is solid from three views,\n")
+        append("  and where its silhouette disagrees with a reference photograph. Call it after building,\n")
+        append("  and again after changing the model, and fix what it says is wrong.\n\n")
         append("## Utilities\n")
         append("- lerp(a, b, t), clamp(x, lo=0.0, hi=1.0)\n\n")
         append("## How to build good geometry\n\n")
@@ -628,7 +843,179 @@ class McpTools(private val context: Context) {
         android.net.Uri.parse("package:${context.packageName}")
     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
+    /**
+     * The structural report, as the tool's answer.
+     *
+     * The report is written by the engine, from the real mesh, so it says what the model
+     * actually is rather than what a picture of it looks like from one angle.
+     */
+    private fun analyse(args: JSONObject): JSONObject {
+        val script = buildString {
+            append("import bpy\n")
+            append("objs = [o for o in bpy.context.scene.objects if o.type == 'MESH']\n")
+            append("if not objs:\n")
+            append("    raise RuntimeError('There is no model in this scene yet.')\n")
+            append("biggest = max(objs, key=lambda o: len(o.data.vertices))\n")
+            val ref = args.optString("referenceImage", "")
+            append("print(analyse_model(biggest")
+            if (ref.isNotBlank()) append(", reference_image=${jsonQuote(ref)}")
+            append("))\n")
+        }
+        val result = runBlocking { NativeBlenderEngine.execute(context, script) }
+        val text = result.logs.lastOrNull { it.startsWith("MODEL:") || it.startsWith("Size (") } ?: ""
+        return if (result.success && text.isNotBlank()) {
+            textResult(text)
+        } else {
+            textResult(result.errorMessage ?: "The analysis did not produce a report.", isError = true)
+        }
+    }
+
+    /**
+     * The scene in one of three readable forms.
+     *
+     * The three are not interchangeable. The scene list is for understanding what a model
+     * is made of and where the parts sit. The voxel slices are for understanding a solid
+     * shape, because they show a hole or a taper that a list of objects cannot. The raw
+     * mesh is for a small model only, and says so.
+     */
+    private fun describeScene(args: JSONObject): JSONObject {
+        val mode = args.optString("mode", "scene").lowercase()
+        val cells = args.optInt("cells", 10).coerceIn(4, 24)
+        val script = buildString {
+            append("import bpy\n")
+            append("objs = [o for o in bpy.context.scene.objects if o.type == 'MESH']\n")
+            append("if not objs:\n")
+            append("    raise RuntimeError('There is no model in this scene yet.')\n")
+            when (mode) {
+                "voxels" -> append("print(voxel_slices(objs, cells=$cells))\n")
+                "obj" -> append("print(quantized_obj(objs))\n")
+                else -> {
+                    append("print(describe_scene(objs))\n")
+                    append("print()\n")
+                    append("print(voxel_slices(objs, cells=$cells))\n")
+                }
+            }
+        }
+        val result = runBlocking { NativeBlenderEngine.execute(context, script) }
+        val text = result.logs.joinToString("\n").trim()
+        return if (result.success && text.isNotBlank()) {
+            textResult(text)
+        } else {
+            textResult(result.errorMessage ?: "The scene could not be described.", isError = true)
+        }
+    }
+
+    /**
+     * The map of this phone, for a caller that has only an address and a token.
+     *
+     * The tool list says what each tool is for, but it does not say how the phone
+     * behaves: that a run needs the screen on, that a script is Blender Python with
+     * helpers already loaded, that a picture of the model comes back as an image the
+     * caller can actually look at. A caller with this document can work without
+     * guessing, and a caller without it spends a turn on every one of these.
+     */
+    private fun guide(): String = buildString {
+        append("# BPy Model Lab — a phone running real headless Blender 5.3\n\n")
+        append("You are talking to an Android phone. It has Blender 5.3 inside it and it\n")
+        append("builds real 3D models from Python. The phone builds the model; you cannot\n")
+        append("run Blender on your own machine and have it affect this one.\n\n")
+
+        append("## How a job goes\n\n")
+        append("1. Read `bpy_helpers` once. It is the library of twenty-two helpers every\n")
+        append("   script may use — cubes, sweeps, lofts, revolves, subsurf, bevel, and a\n")
+        append("   procedural PBR material maker. A script that uses them is shorter and\n")
+        append("   less likely to go wrong than one that builds from bpy primitives.\n")
+        append("2. Write the script. It is plain Blender Python: bpy, bmesh, mathutils and\n")
+        append("   numpy are available, and the helpers are already in scope.\n")
+        append("3. `bpy_run_script` with the script. It runs, and returns a report: the\n")
+        append("   vertex and face counts, the time, and the log.\n")
+        append("4. Read `bpy://model.glb` to get the model itself.\n")
+        append("5. Look at it. `bpy_get_viewport` returns a PNG of the app's own viewport.\n")
+        append("   Pass an angle to look from another side: front, side, top, back, left,\n")
+        append("   right, close, bottom. One angle hides half a model.\n")
+        append("6. Judge it with `bpy_analyze_model` and `bpy_describe_scene`, then fix what\n")
+        append("   they say is wrong and run it again.\n\n")
+
+        append("## Seeing a model when you cannot see pictures\n\n")
+        append("A picture tells a text-only reader very little about a three-dimensional\n")
+        append("form. These do better:\n\n")
+        append("- `bpy_describe_scene` with mode=scene — named objects, their size, place and\n")
+        append("  material. This is the scene's structure, not a mesh dump.\n")
+        append("- `bpy_describe_scene` with mode=voxels — the model as a stack of horizontal\n")
+        append("  slices, like an MRI scan. This is how you see a taper, a hole, or a\n")
+        append("  hollow shell, which no list of objects can show.\n")
+        append("- `bpy_describe_scene` with mode=obj — the raw mesh as quantised text. Only\n")
+        append("  for a model of a few hundred vertices; it refuses anything larger.\n")
+        append("- `bpy_analyze_model` — size in metres, how many separate pieces the model\n")
+        append("  is in, where it is solid from three views, and how deep each part reaches.\n")
+        append("- `bpy_analyze_model` with a referenceImage — the model's silhouette against\n")
+        append("  the photograph's, cell by cell: M where the model is bigger than the\n")
+        append("  reference, R where it is smaller, and the percentage that overlaps.\n\n")
+
+        append("## Reference pictures\n\n")
+        append("Give `bpy_analyze_model` the path of a photograph on the phone and it will\n")
+        append("compare the model's silhouette with it. `sculpt_from_image` raises the\n")
+        append("surface of an object using the brightness of an image as a height map, so a\n")
+        append("photograph can become the sculpt without a model that can see.\n\n")
+
+        append("## Sculpting\n\n")
+        append("The engine has no screen, so there are no brush strokes to send. A sculpt\n")
+        append("brush in Blender is a loop over the vertices inside a radius, moved along\n")
+        append("their normals by a falloff; that arithmetic is what the helpers do.\n\n")
+        append("- `import_glb(path)` brings an outside model into the scene so it can be\n")
+        append("  edited. A model from photo to 3D arrives as scattered parts; import plus\n")
+        append("  `voxel_remesh` turns it into one solid surface.\n")
+        append("- `sculpt_stroke(obj, centre, radius, direction, strength, mode)` — one pass\n")
+        append("  of a brush. Modes: DRAW, INFLATE, GRAB, FLATTEN, SMOOTH.\n")
+        append("- `smooth_mesh`, `sculpt_smooth`, `noise_displace`, `sculpt_from_image`.\n\n")
+
+        append("## Skills\n\n")
+        append("This phone carries a library of Blender skills — how to sculpt, how to rig,\n")
+        append("how to keep a mesh from falling apart, how to get a product shot right.\n")
+        append("Call `bpy_list_skills` to see them and `bpy_get_skill` to read one. They are\n")
+        append("worth reading before a job that is not routine.\n\n")
+
+        append("## What the phone needs from the user, and what it will not do\n\n")
+        append("- The screen must be on. Android allows no activity to start on a screen\n")
+        append("  that is off; no app can work around this.\n")
+        append("- The app needs the \"Display over other apps\" permission so it can put a\n")
+        append("  one-pixel window on the screen while it works. Without it, a run that\n")
+        append("  arrives while the app is in the background waits for the user to open it.\n")
+        append("- The app needs \"Unrestricted\" battery use, or the system may kill it\n")
+        append("  mid-run.\n")
+        append("- A run is given ten minutes. A script that loops forever is stopped then.\n")
+        append("- One run at a time. A second caller is told the phone is busy.\n")
+        append("- The engine reports the statements that failed rather than failing the whole\n")
+        append("  script, so a script can come back half-built and still say it succeeded.\n")
+        append("  Read the log, and count the objects.\n\n")
+
+        append("## The tools\n\n")
+        append("- bpy_helpers — the helper library every script may use\n")
+        append("- bpy_run_script — run a script and build a model\n")
+        append("- bpy_generate — describe a model in words and have it written and built\n")
+        append("- bpy_get_viewport — a PNG of the viewport; pass an angle to choose a side\n")
+        append("- bpy_set_view — point the camera without taking a picture\n")
+        append("- bpy_analyze_model — the structural report, and the reference comparison\n")
+        append("- bpy_describe_scene — the scene as a list, as voxel slices, or as quantised text\n")
+        append("- bpy_import_glb — bring an outside model in so it can be edited\n")
+        append("- bpy_sculpt — sculpt the model, headless\n")
+        append("- bpy_list_skills — what the skill library holds\n")
+        append("- bpy_get_skill — one skill, in full\n")
+        append("- bpy_list_scripts, bpy_get_script, bpy_save_script — the script library\n")
+        append("- bpy_get_status, bpy_diagnostics — what the phone is doing and what is wrong\n")
+        append("- bpy_repair_runtime — unpack the engine again if it is damaged\n")
+        append("- bpy_clear_cache — throw away the cached model files\n")
+        append("- bpy_stop — cut a run short\n\n")
+        append("## Resources\n\n")
+        append("- bpy://model.glb — the model that was built last\n")
+        append("- bpy://helpers.md — the helper library as a document\n")
+        append("- bpy://guide.md — this document\n")
+    }
+
+    private fun jsonQuote(value: String): String = org.json.JSONObject.quote(value)
+
     private fun textResult(text: String, isError: Boolean = false): JSONObject =
+
         JSONObject().put("content", JSONArray().put(
             JSONObject().put("type", "text").put("text", text)
         )).apply { if (isError) put("isError", true) }
@@ -636,6 +1023,7 @@ class McpTools(private val context: Context) {
     companion object {
         const val MODEL_URI = "bpy://model.glb"
         const val HELPERS_URI = "bpy://helpers.md"
+        const val GUIDE_URI = "bpy://guide.md"
 
         /**
          * How long a run waits for the app to be brought to the front.

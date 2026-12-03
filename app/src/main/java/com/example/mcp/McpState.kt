@@ -59,6 +59,15 @@ object McpState {
      */
     val appInForeground = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    /**
+     * Set when a caller asks for the run in progress to stop.
+     *
+     * The engine is a separate process running Blender, and a script cannot be interrupted
+     * from inside it, so the flag is the only way a caller can cut a long run short. The
+     * engine's wrapper checks it between steps and ends the run when it is set.
+     */
+    val stopRequested = java.util.concurrent.atomic.AtomicBoolean(false)
+
     internal fun publish(result: ExecutionResult?, modelPath: String?) {
         _lastResult.value = result
         _lastModelPath.value = modelPath

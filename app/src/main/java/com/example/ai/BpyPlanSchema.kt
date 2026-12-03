@@ -38,7 +38,9 @@ Reply with ONLY one valid JSON object, no Markdown, no commentary:
 Rules:
 - Prefer smooth forms (sweep, loft, scaled spheres, subsurf, bevel) over boxes; use a box only where the real object is a box. Make the plan follow the proportions in the reference knowledge when it gives numbers.
 - Z is up, the model stands on Z=0, real-world metres.
-- Plan 8 to 24 groups. Describe repetition with "count" and "layout" instead of listing every part.
+- Plan as many groups as the model actually needs, from one for a simple shape to about
+  24 for something complex. A mug is three groups; do not invent seventeen to fill a
+  quota. Describe repetition with "count" and "layout" instead of listing every part.
 - Every group that must touch another lists it in "attaches_to", and the shared points are listed in "anchors".
 - Spend the detail budget (about 250 objects in total) on groups that make the silhouette recognisable, then on secondary detail.
 """.trimIndent()

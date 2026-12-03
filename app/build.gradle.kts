@@ -18,8 +18,8 @@ android {
     targetSdk = 36
     // The version the app reports has to match the release tag. It sat at 1.0 while the
     // releases were tagged 1.5.2, so the APK on a phone claimed to be an old build.
-    versionCode = 152
-    versionName = "1.5.2"
+    versionCode = 160
+    versionName = "1.6.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     ndk {

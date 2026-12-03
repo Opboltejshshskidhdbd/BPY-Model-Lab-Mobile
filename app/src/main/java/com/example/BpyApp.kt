@@ -15,6 +15,10 @@ import java.util.Locale
 class BpyApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // The skill library is read lazily, but the context has to be here before the
+        // first request, in whichever process it arrives.
+        com.example.ai.BpySkills.init(this)
+        com.example.ai.AiSettings.init(this)
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
