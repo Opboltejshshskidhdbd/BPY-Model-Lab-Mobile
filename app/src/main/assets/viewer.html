@@ -40,18 +40,15 @@
       width: 6px; height: 6px; border-radius: 50%; background: #5CC8D6;
     }
   </style>
-  <!-- Three.js as a module, so the viewport uses a version that understands glass.
+  <!-- Three.js, built as one ordinary script.
        The old build was from before transmission existed, which is why a pane of glass
        arrived as a sheet of white card: the file said it was glass and the renderer
-       had no way to show it. -->
-  <script type="importmap">
-  {
-    "imports": {
-      "three": "./three.module.js",
-      "three/addons/": "./addons/"
-    }
-  }
-  </script>
+       had no way to show it. The new one understands it.
+
+       It is bundled rather than loaded as a module on purpose. The page is opened from
+       the app's own storage, and a module cannot be fetched from there: the browser
+       refuses, the script never runs, and the viewport stays black. -->
+  <script src="three-bundle.js"></script>
 </head>
 <body>
   <div id="canvas-container"></div>
@@ -65,11 +62,7 @@
     </div>
   </div>
 
-  <script type="module">
-    import * as THREE from 'three';
-    import { OrbitControls } from './addons/controls/OrbitControls.js';
-    import { GLTFLoader } from './addons/loaders/GLTFLoader.js';
-
+  <script>
     let scene, camera, renderer, controls, currentMeshGroup, gridHelper, refFigure;
     let isWireframeMode = false;
     let isAutoRotating = false;
@@ -124,7 +117,7 @@
       renderer.shadowMap.type = THREE.PCFShadowMap;
       container.appendChild(renderer.domElement);
 
-      controls = new OrbitControls(camera, renderer.domElement);
+      controls = new THREE.OrbitControls(camera, renderer.domElement);
       controls.enableDamping = true;
       controls.dampingFactor = 0.08;
       controls.screenSpacePanning = true;
@@ -336,7 +329,7 @@
     // bytes never become a string at all.
     window.loadGlbUrl = function(url) {
       try {
-        const loader = new GLTFLoader();
+        const loader = new THREE.GLTFLoader();
         loader.load(url, function(gltf) {
           clearCurrentModel();
           const model = gltf.scene;
@@ -405,7 +398,7 @@
           bytes[i] = binaryString.charCodeAt(i);
         }
 
-        const loader = new GLTFLoader();
+        const loader = new THREE.GLTFLoader();
         loader.parse(bytes.buffer, '', function(gltf) {
           clearCurrentModel();
           const model = gltf.scene;

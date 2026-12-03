@@ -1183,25 +1183,26 @@ class McpTools(private val context: Context) {
     private fun renderPreview(args: JSONObject): JSONObject {
         val view = args.optString("view", "iso")
         val samples = args.optInt("samples", 24).coerceIn(4, 256)
+        // The picture is written to a file and read back from there. Passing it through
+        // the log would mean a single line carrying a quarter of a megabyte of text,
+        // and the log has a line length of its own.
+        val outFile = File(context.filesDir, "engine/out/preview.png")
         val script = buildString {
             append("import bpy\n")
             append(restoreLastModel())
-            append("path = render_preview(view=${org.json.JSONObject.quote(view)}, samples=$samples)\n")
-            append("import base64\n")
-            append("with open(path, 'rb') as f:\n")
-            append("    data = base64.b64encode(f.read()).decode()\n")
-            append("print('@@PNG@@' + data)\n")
+            append("render_preview(path=r'${outFile.absolutePath}', view=${org.json.JSONObject.quote(view)}, samples=$samples)\n")
         }
         val result = runBlocking { NativeBlenderEngine.execute(context, script) }
         if (!result.success) {
             return textResult(result.errorMessage ?: "The render did not finish.", isError = true)
         }
-        val encoded = result.logs.firstOrNull { it.startsWith("@@PNG@@") }?.removePrefix("@@PNG@@")
-        if (encoded.isNullOrBlank()) {
-            val note = result.logs.lastOrNull { it.startsWith("[render]") } ?: result.logs.takeLast(3).joinToString("\n")
+        if (!outFile.exists() || outFile.length() < 64) {
+            val note = result.logs.lastOrNull { it.startsWith("[render]") }
+                ?: result.logs.takeLast(3).joinToString("\n")
             return textResult("The render produced no picture.\n\n$note", isError = true)
         }
-        val bytes = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
+        val bytes = outFile.readBytes()
+        val encoded = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
         return JSONObject().put("content", JSONArray().put(
             JSONObject().put("type", "image").put("data", encoded).put("mimeType", "image/png")
         )).apply {
