@@ -349,6 +349,10 @@ fun BpyModelLabScreen(
     viewModel: BpyViewModel,
     modifier: Modifier = Modifier
 ) {
+    // The context is needed for opening a file, for sharing a model and for telling the
+    // person what went wrong. It was being used here without ever being asked for.
+    val context = LocalContext.current
+
     // The auto-run is a run that was asked for while the window was not on screen yet.
     // It begins on the first resume, when a foreground service will actually be allowed
     // to start. Starting it in the view model's init would have been refused, and that

@@ -23,7 +23,7 @@ class FirebaseGeminiProvider : AiService {
         enableHighThinking: Boolean,
         useTwoPass: Boolean,
         onLog: (String) -> Unit,
-        onScriptText: ((String) -> Unit)? = null
+        onScriptText: ((String) -> Unit)?
     ): Result<String> {
         return delegate.generateBpyScriptWithStreaming(
             prompt, enableHighThinking, useTwoPass, onLog, onScriptText

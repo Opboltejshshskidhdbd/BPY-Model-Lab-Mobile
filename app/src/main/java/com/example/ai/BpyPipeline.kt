@@ -287,7 +287,7 @@ internal open class PipelineAiService(
         enableHighThinking: Boolean,
         useTwoPass: Boolean,
         onLog: (String) -> Unit,
-        onScriptText: ((String) -> Unit)? = null
+        onScriptText: ((String) -> Unit)?
     ): Result<String> = pipeline.run(prompt, enableHighThinking, useTwoPass, onLog, onScriptText)
 
     override suspend fun repairBpyScript(

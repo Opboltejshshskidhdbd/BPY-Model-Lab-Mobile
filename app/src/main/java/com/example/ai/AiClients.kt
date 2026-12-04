@@ -353,7 +353,7 @@ class OfflineService : AiService {
         enableHighThinking: Boolean,
         useTwoPass: Boolean,
         onLog: (String) -> Unit,
-        onScriptText: ((String) -> Unit)? = null
+        onScriptText: ((String) -> Unit)?
     ): Result<String> {
         onLog("⚡ Offline template generator (no AI is used)")
         return generateBpyScript(prompt, enableHighThinking)

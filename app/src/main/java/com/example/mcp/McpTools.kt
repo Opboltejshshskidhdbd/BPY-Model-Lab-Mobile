@@ -376,7 +376,7 @@ class McpTools(private val context: Context) {
                 system: String,
                 turns: List<com.example.ai.ChatTurn>,
                 thinking: Boolean,
-                onText: (Int) -> Unit,
+                onText: (Int, String) -> Unit,
                 onThought: (String) -> Unit
             ): com.example.ai.Completion {
                 val prompt = buildString {
@@ -1327,7 +1327,8 @@ class McpTools(private val context: Context) {
         }
         val form = java.text.SimpleDateFormat("d MMM, HH:mm:ss", java.util.Locale.US)
         return files.joinToString("\n") { f ->
-            "%s  %s  %s" % (f.name, "%d KB" % (f.length() / 1024), form.format(java.util.Date(f.lastModified())))
+            val kb = f.length() / 1024
+            "${f.name}  ${kb} KB  ${form.format(java.util.Date(f.lastModified()))}"
         }
     }
 
