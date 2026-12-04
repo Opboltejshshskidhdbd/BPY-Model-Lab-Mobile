@@ -14,6 +14,7 @@ import com.example.ai.AiServiceFactory
 import com.example.ai.AiSettings
 import com.example.ai.BpyPromptEnhancer
 import com.example.data.db.AppDatabase
+import com.example.mcp.McpState
 import com.example.data.model.ExecutionResult
 import com.example.data.model.ScriptEntity
 import com.example.engine.BpyEngine
@@ -277,6 +278,24 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
     val enableHighThinking: StateFlow<Boolean> = _enableHighThinking.asStateFlow()
 
     init {
+        // A script sent by the connector is put in the editor and, if it asked to be,
+        // run from there. The editor is the app's own: the person holding the phone can
+        // read the script, change a line of it, and run it again by hand.
+        viewModelScope.launch {
+            McpState.liveScript.collect { request ->
+                if (request == null) return@collect
+                undoStack.addLast(_currentCode.value)
+                redoStack.clear()
+                _currentCode.value = request.code
+                if (request.title.isNotBlank()) _currentTitle.value = request.title
+                _runNotice.value = if (request.runNow) {
+                    "A script from the connector is running"
+                } else {
+                    "A script from the connector is in the editor"
+                }
+                if (request.runNow) executeCurrentScript()
+            }
+        }
         // Load the shipped example scripts so the gallery offers real models, not just primitives.
         templates.value = BpyTemplateLibrary.all(getApplication())
 

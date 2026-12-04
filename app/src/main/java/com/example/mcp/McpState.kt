@@ -68,6 +68,33 @@ object McpState {
      */
     val stopRequested = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    /**
+     * A script that is to be written into the app's own editor and run from there.
+     *
+     * The connector can run a script on its own, which is quick and works while the
+     * phone lies on a table. But the person holding the phone cannot see it happen,
+     * cannot change a line of it, and does not get the app's own history and preview.
+     * A request of this kind puts the script in the editor instead, so it is there to
+     * be read, changed and run by hand.
+     */
+    data class LiveScript(
+        val code: String,
+        val title: String,
+        val runNow: Boolean,
+        /** A number that changes with every request, so the same script can be sent twice. */
+        val id: Long
+    )
+
+    private val _liveScript = MutableStateFlow<LiveScript?>(null)
+
+    /** The script waiting to be put in the editor, if there is one. */
+    val liveScript: StateFlow<LiveScript?> = _liveScript.asStateFlow()
+
+    /** Puts a script in the app's editor. */
+    fun requestLiveScript(code: String, title: String, runNow: Boolean) {
+        _liveScript.value = LiveScript(code, title, runNow, System.currentTimeMillis())
+    }
+
     internal fun publish(result: ExecutionResult?, modelPath: String?) {
         _lastResult.value = result
         _lastModelPath.value = modelPath

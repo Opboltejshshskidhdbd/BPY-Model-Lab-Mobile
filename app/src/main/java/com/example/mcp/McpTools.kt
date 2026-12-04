@@ -94,6 +94,11 @@ class McpTools(private val context: Context) {
             "mode" to str("scene, voxels or obj. Default scene."),
             "cells" to num("How many cells across and deep, for the voxel mode. Default 10.")
         )))
+        .put(tool("bpy_set_script", "Write a script into the app's own editor, where the person holding the phone can read it, change it and run it by hand. Pass run=true to have it run from the editor as soon as it arrives. Use this instead of bpy_run_script when the person should see the work and keep it.", schema(
+            "code" to str("The Blender Python to put in the editor."),
+            "title" to str("A name for it. Optional."),
+            "run" to num("1 to run it from the editor at once. 0 to leave it there to be run by hand.")
+        )))
         .put(tool("bpy_list_skills", "List the skill library: one line per skill, saying what it is for. Read this before building anything unfamiliar, then fetch the one you need.", schema()))
         .put(tool("bpy_viewport_info", "What the phone's viewport is actually showing: whether the stage is ready, how many objects it holds, where the camera is, how big the model is on screen, and what the renderer last drew. Call this when a model has been built but nothing appears, to tell a model that is out of frame from a model that was never added.", schema()))
         .put(tool("bpy_set_view", "Point the viewport camera at one side of the model before photographing it. One angle hides half a model: a face on the far side, a tail crossing the body, the back of a door. Angles: iso, front, side, top, back, left, right, close, bottom. 'close' pulls the camera in so a face or a small detail is big enough to read.", schema(
@@ -162,6 +167,25 @@ class McpTools(private val context: Context) {
             }
         }
         "bpy_describe_scene" -> describeScene(args)
+        "bpy_set_script" -> {
+            val code = args.optString("code", "")
+            if (code.isBlank()) {
+                textResult("Pass the script to put in the editor.", isError = true)
+            } else {
+                val title = args.optString("title", "")
+                val runNow = args.optInt("run", 0) != 0
+                McpState.requestLiveScript(code, title, runNow)
+                textResult(
+                    if (runNow) {
+                        "The script is in the app's editor and is running from there. " +
+                            "The person holding the phone can see it, change it and run it again."
+                    } else {
+                        "The script is in the app's editor. It is not running yet; the " +
+                            "person holding the phone can read it, change it and run it."
+                    }
+                )
+            }
+        }
         "bpy_list_skills" -> textResult(
             if (BpySkills.all().isEmpty()) {
                 "There are no skills installed on this phone."
@@ -980,7 +1004,13 @@ class McpTools(private val context: Context) {
             }
         }
         val result = runBlocking { NativeBlenderEngine.execute(context, script) }
-        val text = result.logs.joinToString("\n").trim()
+        // The engine's own log comes with the answer. Only the description is wanted
+        // here, so the lines before it are dropped.
+        val text = result.logs
+            .dropWhile { !it.startsWith("SCENE ") && !it.startsWith("VOXELS ") }
+            .joinToString("\n")
+            .trim()
+            .ifBlank { result.logs.takeLast(3).joinToString("\n").trim() }
         return if (result.success && text.isNotBlank()) {
             textResult(text)
         } else {
