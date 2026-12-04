@@ -149,9 +149,10 @@
       // actually changes, so the sharper image costs nothing while the scene is at rest.
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       renderer.outputColorSpace = THREE.SRGBColorSpace;
-      // Neutral is the transform that keeps a material's own colour: AgX lifted the
-      // shadows and made the whole scene look washed out against a dark backdrop.
-      if (THREE.NeutralToneMapping !== undefined) renderer.toneMapping = THREE.NeutralToneMapping;
+      // AgX is the colour transform Blender itself uses since 4.0. The viewport is
+      // meant to look like Blender, so it uses the same one; a different transform
+      // gives a different picture of the same model.
+      if (THREE.AgXToneMapping !== undefined) renderer.toneMapping = THREE.AgXToneMapping;
       else renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.0;
       renderer.shadowMap.enabled = true;
@@ -204,7 +205,9 @@
       // Studio lighting matching Model Lab: a hemisphere for the fill, and the two
       // directional lights below for the shape. An environment alone lights a surface
       // evenly and leaves it flat.
-      scene.add(new THREE.HemisphereLight(0xF8F1E6, 0x6B5F52, 0.8));
+      const hemi = new THREE.HemisphereLight(0xF8F1E6, 0x6B5F52, 0.8);
+      scene.add(hemi);
+      scene.userData.studioHemi = hemi;
 
       const keyLight = new THREE.DirectionalLight(0xFFEED2, 3.0);
       keyLight.position.set(6, 12, 7);
@@ -221,6 +224,7 @@
       keyLight.shadow.normalBias = 0.02;
       scene.add(keyLight);
       scene.add(keyLight.target);
+      scene.userData.studioKey = keyLight;
 
       // A cooler light from the other side, so the side in shadow is not black.
       const fillLight = new THREE.DirectionalLight(0xBFD6FF, 0.9);
@@ -407,6 +411,13 @@
                   totalFaces += pos.count / 3;
                 }
               }
+              // A file may carry its own lights, and when it does they are used in
+              // place of the studio's. A model lit by its own lights is meant to be
+              // seen by them, and the studio would only work against it.
+              if (child.isLight) {
+                child.castShadow = false;
+                child.receiveShadow = false;
+              }
               if (child.material) {
                 // Materials are left exactly as Blender wrote them. The engine produces
                 // correct Principled BSDF materials; the viewer's job is to display
@@ -430,6 +441,17 @@
           });
 
           currentMeshGroup.add(model);
+
+          // If the model came with its own lights, the studio's are dimmed so they
+          // do not wash them out. A model lit by its own lights is meant to be seen
+          // by them.
+          let ownLights = 0;
+          model.traverse(function (child) { if (child.isLight) ownLights++; });
+          if (ownLights > 0 && scene.userData.studioKey) {
+            scene.userData.studioKey.intensity = 0.25;
+            if (scene.userData.studioHemi) scene.userData.studioHemi.intensity = 0.25;
+          }
+
           fitCamera('iso');
           updateStats(totalVerts, Math.round(totalFaces));
           requestRender();

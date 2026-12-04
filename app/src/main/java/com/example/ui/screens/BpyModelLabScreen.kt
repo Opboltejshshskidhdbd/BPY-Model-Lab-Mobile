@@ -2602,7 +2602,7 @@ fun ExportDialog(
                 Icon(Icons.Default.FileDownload, contentDescription = null, tint = BlenderOrange)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    "Export 3D Model",
+                    "Share 3D Model",
                     color = TextPrimary,
                     fontFamily = SpaceGroteskFontFamily,
                     fontWeight = FontWeight.Bold
@@ -2611,6 +2611,16 @@ fun ExportDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (result != null) {
+                    // Say what the button does. The model is handed to another app —
+                    // a chat, a drive, a file manager — so the person can pass it on,
+                    // rather than only keeping it on this phone.
+                    Text(
+                        "The model is sent to another app, so you can pass it on.",
+                        color = TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
                 if (result == null) {
                     // Nothing has been generated yet, so there is nothing to export. Say so
                     // instead of offering buttons that do nothing.
@@ -2638,7 +2648,7 @@ fun ExportDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("GLB / glTF 2.0 Binary", color = TextPrimary, fontWeight = FontWeight.Bold)
-                            Text(".glb", color = SignalCyan, fontFamily = RobotoMonoFontFamily)
+                            Text("Share .glb", color = SignalCyan, fontFamily = RobotoMonoFontFamily)
                         }
                     }
 
@@ -2654,7 +2664,7 @@ fun ExportDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Wavefront 3D OBJ", color = TextPrimary, fontWeight = FontWeight.Bold)
-                            Text(".obj", color = SignalCyan, fontFamily = RobotoMonoFontFamily)
+                            Text("Share .obj", color = SignalCyan, fontFamily = RobotoMonoFontFamily)
                         }
                     }
 
@@ -2670,7 +2680,7 @@ fun ExportDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Blender Python Script", color = TextPrimary, fontWeight = FontWeight.Bold)
-                            Text(".py", color = BlenderOrange, fontFamily = RobotoMonoFontFamily)
+                            Text("Share .py", color = BlenderOrange, fontFamily = RobotoMonoFontFamily)
                         }
                     }
                 }

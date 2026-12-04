@@ -99,6 +99,10 @@ class McpTools(private val context: Context) {
             "title" to str("A name for it. Optional."),
             "run" to num("1 to run it from the editor at once. 0 to leave it there to be run by hand.")
         )))
+        .put(tool("bpy_list_models", "The models this phone has built, newest first, with the file each one is in. A caller that builds several models in a row needs this: the newest model is only one of them, and the earlier ones are still on the phone.", schema()))
+        .put(tool("bpy_export_model", "One of the models this phone has built, as a GLB file. Pass the file name that bpy_list_models reported.", schema(
+            "file" to str("The file name of the model, for example model_20261204-110000-000.glb.")
+        )))
         .put(tool("bpy_list_skills", "List the skill library: one line per skill, saying what it is for. Read this before building anything unfamiliar, then fetch the one you need.", schema()))
         .put(tool("bpy_viewport_info", "What the phone's viewport is actually showing: whether the stage is ready, how many objects it holds, where the camera is, how big the model is on screen, and what the renderer last drew. Call this when a model has been built but nothing appears, to tell a model that is out of frame from a model that was never added.", schema()))
         .put(tool("bpy_set_view", "Point the viewport camera at one side of the model before photographing it. One angle hides half a model: a face on the far side, a tail crossing the body, the back of a door. Angles: iso, front, side, top, back, left, right, close, bottom. 'close' pulls the camera in so a face or a small detail is big enough to read.", schema(
@@ -186,6 +190,8 @@ class McpTools(private val context: Context) {
                 )
             }
         }
+        "bpy_list_models" -> textResult(listModels())
+        "bpy_export_model" -> exportModel(args)
         "bpy_list_skills" -> textResult(
             if (BpySkills.all().isEmpty()) {
                 "There are no skills installed on this phone."
@@ -665,7 +671,7 @@ class McpTools(private val context: Context) {
      * has not got many to spare.
      */
     private fun clearCache(): JSONObject {
-        val dir = File(context.filesDir, "viewer")
+        val dir = File(context.filesDir, "models")
         var freed = 0L
         var count = 0
         dir.listFiles()?.forEach { f ->
@@ -717,7 +723,18 @@ class McpTools(private val context: Context) {
         .put(JSONObject().put("uri", GUIDE_URI).put("name", "How to use this phone")
             .put("mimeType", "text/markdown"))
 
-    fun readResource(uri: String): JSONArray = when (uri) {
+    fun readResource(uri: String): JSONArray = if (uri.startsWith("bpy://models/")) {
+        val name = uri.substringAfter("bpy://models/")
+        val path = File(File(context.filesDir, "models"), name)
+        if (path.exists() && path.isFile) {
+            val bytes = path.readBytes()
+            JSONArray().put(JSONObject().put("uri", uri)
+                .put("mimeType", "model/gltf-binary")
+                .put("blob", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)))
+        } else {
+            JSONArray().put(JSONObject().put("uri", uri).put("text", "No model called $name."))
+        }
+    } else when (uri) {
         GUIDE_URI -> JSONArray().put(JSONObject().put("uri", uri)
             .put("mimeType", "text/markdown").put("text", guide()))
         HELPERS_URI -> JSONArray().put(JSONObject().put("uri", uri)
@@ -824,13 +841,17 @@ class McpTools(private val context: Context) {
             // when the app has not been used for a while, and a model that the phone
             // cannot rebuild without the script that made it is not something to lose
             // to housekeeping. Three of them are kept, which is about a megabyte.
-            val dir = File(context.filesDir, "viewer").apply { mkdirs() }
-            val file = File(dir, "model_${System.currentTimeMillis()}.glb")
+            // The files directory, not the cache. Android clears the cache on its own
+            // when the app has not been used for a while, and a model that the phone
+            // cannot rebuild without the script that made it is not something to lose
+            // to housekeeping.
+            val dir = File(context.filesDir, "models").apply { mkdirs() }
+            // One file per model, and none of them thrown away: a caller that asks for
+            // several models in a row needs the earlier ones as much as the last one.
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS", java.util.Locale.US)
+                .format(java.util.Date())
+            val file = File(dir, "model_$stamp.glb")
             file.writeBytes(bytes)
-            dir.listFiles { f -> f.name.startsWith("model_") && f.name.endsWith(".glb") }
-                ?.sortedByDescending { it.lastModified() }
-                ?.drop(3)
-                ?.forEach { it.delete() }
             file.absolutePath
         } catch (_: Throwable) {
             null
@@ -1288,6 +1309,44 @@ class McpTools(private val context: Context) {
         }
         latch.await(5, TimeUnit.SECONDS)
         return answer
+    }
+
+    /**
+     * Every model this phone has built, newest first.
+     *
+     * One model is not a library. A caller that builds a scene out of several parts, or
+     * that tries a few versions and asks the person holding the phone which one they
+     * meant, needs the earlier ones as much as the last.
+     */
+    private fun listModels(): String {
+        val dir = File(context.filesDir, "models")
+        val files = dir.listFiles { f -> f.name.startsWith("model_") && f.name.endsWith(".glb") }
+            ?.sortedByDescending { it.lastModified() }
+        if (files.isNullOrEmpty()) {
+            return "No model has been built on this phone yet."
+        }
+        val form = java.text.SimpleDateFormat("d MMM, HH:mm:ss", java.util.Locale.US)
+        return files.joinToString("\n") { f ->
+            "%s  %s  %s" % (f.name, "%d KB" % (f.length() / 1024), form.format(java.util.Date(f.lastModified())))
+        }
+    }
+
+    /** One model, as the bytes of its file. */
+    private fun exportModel(args: JSONObject): JSONObject {
+        val file = args.optString("file", "")
+        if (file.isBlank() || file.contains("..") || file.startsWith("/")) {
+            return textResult("Pass the file name that bpy_list_models reported.", isError = true)
+        }
+        val path = File(File(context.filesDir, "models"), file)
+        if (!path.exists() || !path.isFile) {
+            return textResult("There is no model called '$file'. Use bpy_list_models to see the names.", isError = true)
+        }
+        // A URI the caller can read the bytes from, rather than the bytes themselves:
+        // a GLB is megabytes and a tool's answer should not be that large.
+        val uri = "bpy://models/$file"
+        return textResult(
+            "The model $file (${path.length()} bytes) is at $uri. Read it with resources/read uri=$uri"
+        )
     }
 
     private fun jsonQuote(value: String): String = org.json.JSONObject.quote(value)
