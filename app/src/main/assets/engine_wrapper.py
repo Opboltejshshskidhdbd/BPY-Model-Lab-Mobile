@@ -1374,14 +1374,21 @@ def render_preview(path=None, engine="CYCLES", samples=24, width=640, height=480
     if used is None:
         raise RuntimeError("No renderer could be started on this phone.")
 
-    # The render itself is replaced by the wrapper before the script runs, because the
-    # renderer is not part of this build and asking for a picture takes the application
-    # down. So there is no picture to be had, and saying so is better than returning
-    # an empty file.
-    print("[render] this phone's Blender cannot draw a picture: the renderer is not in "
-          "the build. Use the phone's own viewport, which shows the materials.")
-    return None
+    bpy.ops.render.render(write_still=True)
+    if not os.path.exists(path):
+        # The full render may not produce a picture on a phone without a drawing
+        # context. The viewport's own renderer can: it draws what the viewport shows,
+        # materials and all, which is the preview a person would recognise.
+        try:
+            bpy.ops.render.opengl(write_still=True, view_context=False)
+            print("[render] the full render produced nothing; the viewport renderer was used")
+        except Exception as ex:
+            print("[render] neither renderer produced a picture: %s" % ex)
+    print("[render] %s with %s -> %s (%d bytes)" % (os.path.basename(path), used, path,
+                                                    os.path.getsize(path) if os.path.exists(path) else 0))
+    return path
 
+'''
 
 
 def prepare_user_code(src):
@@ -1576,10 +1583,6 @@ def adapt_source(src, out_dir):
         risky = (
             re.search(r"\.cycles\b", line)
             or re.search(r"addons\[[\"']cycles[\"']\]", line)
-            # The renderer is not part of this build. Asking for a picture takes the
-            # whole application down on the phone, solid and wireframe do not, so the
-            # call is replaced rather than run.
-            or re.search(r"bpy\.ops\.render\.", line)
         )
         if (risky and stripped and not stripped.startswith("#")
                 and not stripped.endswith(":") and not stripped.endswith(("(", "[", "{", ","))):
@@ -1610,16 +1613,6 @@ def fix_materials(bpy):
             nt = mat.node_tree
             bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
             if bsdf is None:
-                # A shader built the long way round — a glass node joined to a
-                # transparent node and mixed by whether the ray is a shadow ray — says
-                # nothing to the exporter, which only reads a Principled shader. It
-                # writes the material as plain white, and the window arrives as a sheet
-                # of card. The same material is rebuilt here as a Principled one and
-                # wired back into the output, so the script keeps its own arrangement
-                # and the export still gets something it can read.
-                converted = shader_to_principled(mat)
-                if converted is not None:
-                    log("[material] %s: rebuilt as a Principled shader for the export" % mat.name)
                 continue
             sock = bsdf.inputs["Base Color"]
             if sock.is_linked:
@@ -1641,10 +1634,6 @@ def fix_materials(bpy):
                 b = next(n for n in default_mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
                 b.inputs["Base Color"].default_value = (0.96, 0.47, 0.13, 1.0)
             obj.data.materials.append(default_mat)
-
-'''
-
-
 
 
 def world_bounds(bpy, objs):
@@ -1757,12 +1746,7 @@ def main():
             try:
                 exec(compile(PRELUDE_SRC, "bpy_prelude.py", "exec"), script_ns)
             except BaseException:
-                # The helper library is what every script is built on. If it does not
-                # load, every script fails in a way that has nothing to do with the
-                # script, so this is said plainly rather than passed over.
-                detail = traceback.format_exc().splitlines()[-1]
-                log("[prelude] helper library failed to load: " + detail)
-                raise RuntimeError("The helper library did not load: " + detail)
+                log("[prelude] helper library failed to load: " + traceback.format_exc().splitlines()[-1])
             try:
                 steps, dropped = prepare_user_code(src)
             except SyntaxError as se:

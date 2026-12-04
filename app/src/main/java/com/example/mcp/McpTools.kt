@@ -96,10 +96,6 @@ class McpTools(private val context: Context) {
         )))
         .put(tool("bpy_list_skills", "List the skill library: one line per skill, saying what it is for. Read this before building anything unfamiliar, then fetch the one you need.", schema()))
         .put(tool("bpy_viewport_info", "What the phone's viewport is actually showing: whether the stage is ready, how many objects it holds, where the camera is, how big the model is on screen, and what the renderer last drew. Call this when a model has been built but nothing appears, to tell a model that is out of frame from a model that was never added.", schema()))
-        .put(tool("bpy_render_preview", "Ask the phone to draw a picture of the model with Blender's own renderer. This phone's Blender has no working renderer: the engine ships without Cycles, and the one that is there takes the application down when it is asked to draw. So this tool says so rather than pretending. The phone's own viewport is what to use for a picture, and it shows the materials.", schema(
-            "view" to str("iso, front, side or top. Default iso."),
-            "samples" to num("How many samples to render with. Default 24; fewer is faster and rougher.")
-        )))
         .put(tool("bpy_set_view", "Point the viewport camera at one side of the model before photographing it. One angle hides half a model: a face on the far side, a tail crossing the body, the back of a door. Angles: iso, front, side, top, back, left, right, close, bottom. 'close' pulls the camera in so a face or a small detail is big enough to read.", schema(
             "angle" to str("iso, front, side, top, back, left, right, close or bottom.")
         )))
@@ -146,7 +142,6 @@ class McpTools(private val context: Context) {
         "bpy_get_viewport" -> screenshot(args)
         "bpy_analyze_model" -> analyse(args)
         "bpy_set_view" -> setView(args)
-        "bpy_render_preview" -> renderPreview(args)
         "bpy_viewport_info" -> textResult(viewportInfo())
         "bpy_guide" -> textResult(guide())
         "bpy_clear_cache" -> clearCache()
@@ -1215,42 +1210,6 @@ class McpTools(private val context: Context) {
      * especially, since it needs the scene behind it to be refracted. This asks Blender
      * to render the model and hands the picture back.
      */
-    private fun renderPreview(args: JSONObject): JSONObject {
-        val view = args.optString("view", "iso")
-        val samples = args.optInt("samples", 24).coerceIn(4, 256)
-        // The picture is written to a file and read back from there. Passing it through
-        // the log would mean a single line carrying a quarter of a megabyte of text,
-        // and the log has a line length of its own.
-        val outFile = File(context.filesDir, "engine/out/preview.png")
-        val script = buildString {
-            append("import bpy\n")
-            append(restoreLastModel())
-            append("render_preview(path=r'${outFile.absolutePath}', view=${org.json.JSONObject.quote(view)}, samples=$samples)\n")
-        }
-        val result = runBlocking { NativeBlenderEngine.execute(context, script) }
-        if (!result.success) {
-            return textResult(result.errorMessage ?: "The render did not finish.", isError = true)
-        }
-        if (!outFile.exists() || outFile.length() < 64) {
-            val note = result.logs.lastOrNull { it.startsWith("[render]") }
-                ?: result.logs.takeLast(3).joinToString("\n")
-            return textResult(
-                "This phone's Blender cannot draw a picture. The engine ships without " +
-                    "Cycles, and the renderer that is there takes the application down " +
-                    "when it is asked to draw, so the call is never made.\n\n" +
-                    "$note\n\nUse bpy_get_viewport instead: it photographs the phone's " +
-                    "own viewport, which shows the materials and the lighting.",
-                isError = true
-            )
-        }
-        val bytes = outFile.readBytes()
-        val encoded = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-        return JSONObject().put("content", JSONArray().put(
-            JSONObject().put("type", "image").put("data", encoded).put("mimeType", "image/png")
-        )).apply {
-            put("bytes", bytes.size)
-        }
-    }
 
     /**
      * The viewport's own account of itself.
