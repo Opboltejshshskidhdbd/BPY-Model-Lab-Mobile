@@ -267,6 +267,12 @@ class McpTools(private val context: Context) {
             //
             // The app is also brought forward when it can be, which is nicer to watch:
             // the model being built appears on the phone.
+            // The script goes into the app's editor as well, so the person holding the
+            // phone can see what was run, change a line of it and run it by hand. It is
+            // not run from there: this run is the one, and the app's own run would do
+            // the work twice.
+            McpState.requestLiveScript(script, args.optString("title", "From connector"), runNow = false)
+
             guard = showGuard()
             NativeBlenderEngine.foregroundApp(context)
             Thread.sleep(500)

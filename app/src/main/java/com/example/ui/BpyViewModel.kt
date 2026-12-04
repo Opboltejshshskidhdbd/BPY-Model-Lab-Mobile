@@ -296,6 +296,17 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
                 if (request.runNow) executeCurrentScript()
             }
         }
+
+        // A run from the connector is shown as if the phone had run it: the badge with
+        // the vertex and face counts, and the model in the viewport. A run that the
+        // phone did not do itself would otherwise go unnoticed.
+        viewModelScope.launch {
+            com.example.mcp.McpState.lastResult.collect { result ->
+                if (result != null && result.success) {
+                    _executionResult.value = result
+                }
+            }
+        }
         // Load the shipped example scripts so the gallery offers real models, not just primitives.
         templates.value = BpyTemplateLibrary.all(getApplication())
 

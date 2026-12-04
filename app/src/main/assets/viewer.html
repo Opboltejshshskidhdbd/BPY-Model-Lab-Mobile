@@ -135,9 +135,10 @@
         // as the frame is presented — so the connector's screenshot of the viewport was
         // always black.
         renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true, powerPreference: "high-performance" });
-        // The grey of Blender's own viewport, rather than near-black: a model that is
-        // dark reads against it, and the flat black made every unlit side disappear.
-        renderer.setClearColor(0x3B3B3D, 1.0);
+        // A dark grey, in the direction of Blender's own backdrop. The flat black hid
+        // the shadowed side of a model and the lighter grey washed it out; this sits
+        // between the two.
+        renderer.setClearColor(0x232326, 1.0);
       } catch (e) {
         noteError("WebGL: " + e.message);
         return;
@@ -148,9 +149,9 @@
       // actually changes, so the sharper image costs nothing while the scene is at rest.
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       renderer.outputColorSpace = THREE.SRGBColorSpace;
-      // AgX is the colour transform Blender itself uses since 4.0: highlights roll off
-      // instead of clipping to white, and a bright metal or a glass keeps its colour.
-      if (THREE.AgXToneMapping !== undefined) renderer.toneMapping = THREE.AgXToneMapping;
+      // Neutral is the transform that keeps a material's own colour: AgX lifted the
+      // shadows and made the whole scene look washed out against a dark backdrop.
+      if (THREE.NeutralToneMapping !== undefined) renderer.toneMapping = THREE.NeutralToneMapping;
       else renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.0;
       renderer.shadowMap.enabled = true;
@@ -194,7 +195,7 @@
         scene.environment = pmrem.fromScene(envScene, 0.03).texture;
         // How much the environment contributes. The studio dome is bright, and without
         // this a light surface blows out while a dark one stays muddy.
-        if ('environmentIntensity' in scene) scene.environmentIntensity = 0.85;
+        if ('environmentIntensity' in scene) scene.environmentIntensity = 0.55;
         pmrem.dispose();
       } catch (e) {
         console.error("environment setup failed:", e);
@@ -203,7 +204,7 @@
       // Studio lighting matching Model Lab: a hemisphere for the fill, and the two
       // directional lights below for the shape. An environment alone lights a surface
       // evenly and leaves it flat.
-      scene.add(new THREE.HemisphereLight(0xF8F1E6, 0x6B5F52, 1.0));
+      scene.add(new THREE.HemisphereLight(0xF8F1E6, 0x6B5F52, 0.8));
 
       const keyLight = new THREE.DirectionalLight(0xFFEED2, 3.0);
       keyLight.position.set(6, 12, 7);
