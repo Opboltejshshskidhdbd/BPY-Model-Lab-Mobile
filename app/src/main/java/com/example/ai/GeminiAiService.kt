@@ -37,7 +37,7 @@ private class FirebaseCompleter : Completer {
         system: String,
         turns: List<ChatTurn>,
         thinking: Boolean,
-        onText: (Int) -> Unit,
+        onText: (Int, String) -> Unit,
         onThought: (String) -> Unit
     ): Completion = withContext(Dispatchers.IO) {
         val model = Firebase.ai.generativeModel(
@@ -65,7 +65,7 @@ private class FirebaseCompleter : Completer {
             val piece = chunk.text
             if (!piece.isNullOrEmpty()) {
                 text.append(piece)
-                onText(text.length)
+                onText(text.length, text.toString())
             }
             if (chunk.candidates.firstOrNull()?.finishReason == FinishReason.MAX_TOKENS) truncated = true
         }

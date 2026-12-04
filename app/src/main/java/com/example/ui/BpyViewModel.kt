@@ -1272,11 +1272,22 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
                 _aiThinkingLogs.value = logs.toList()
             }
 
+            // The editor shows the script while it is written. The screen is updated
+            // a few times a second rather than on every piece of text, so a long
+            // script does not make the editor crawl.
+            var lastEdit = 0L
             val result = currentAiService.generateBpyScriptWithStreaming(
                 prompt = enhancedPrompt,
                 enableHighThinking = isHighThinking,
                 useTwoPass = true,
-                onLog = sink
+                onLog = sink,
+                onScriptText = { text ->
+                    val now = System.currentTimeMillis()
+                    if (now - lastEdit > 250) {
+                        lastEdit = now
+                        _currentCode.value = text
+                    }
+                }
             )
 
             val generatedCode = result.getOrNull()

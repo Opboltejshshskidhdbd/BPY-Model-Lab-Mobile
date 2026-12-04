@@ -22,9 +22,12 @@ class FirebaseGeminiProvider : AiService {
         prompt: String,
         enableHighThinking: Boolean,
         useTwoPass: Boolean,
-        onLog: (String) -> Unit
+        onLog: (String) -> Unit,
+        onScriptText: ((String) -> Unit)? = null
     ): Result<String> {
-        return delegate.generateBpyScriptWithStreaming(prompt, enableHighThinking, useTwoPass, onLog)
+        return delegate.generateBpyScriptWithStreaming(
+            prompt, enableHighThinking, useTwoPass, onLog, onScriptText
+        )
     }
 
     override suspend fun repairBpyScript(

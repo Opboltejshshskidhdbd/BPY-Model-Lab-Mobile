@@ -74,7 +74,7 @@ private class OpenAiCompleter(private val provider: AiProvider) : Completer {
         system: String,
         turns: List<ChatTurn>,
         thinking: Boolean,
-        onText: (Int) -> Unit,
+        onText: (Int, String) -> Unit,
         onThought: (String) -> Unit
     ): Completion {
         val baseUrl = AiSettings.baseUrl(provider)
@@ -106,7 +106,7 @@ private class OpenAiCompleter(private val provider: AiProvider) : Completer {
         tokenField: String,
         system: String,
         turns: List<ChatTurn>,
-        onText: (Int) -> Unit,
+        onText: (Int, String) -> Unit,
         onThought: (String) -> Unit
     ): Completion {
         val messages = JSONArray().put(JSONObject().put("role", "system").put("content", system))
@@ -134,7 +134,7 @@ private class OpenAiCompleter(private val provider: AiProvider) : Completer {
                     val piece = delta.optString("content", "")
                     if (piece.isNotEmpty()) {
                         text.append(piece)
-                        onText(text.length)
+                        onText(text.length, text.toString())
                     }
                 }
                 if (choice.optString("finish_reason") == "length") truncated = true
@@ -163,7 +163,7 @@ private class AnthropicCompleter : Completer {
         system: String,
         turns: List<ChatTurn>,
         thinking: Boolean,
-        onText: (Int) -> Unit,
+        onText: (Int, String) -> Unit,
         onThought: (String) -> Unit
     ): Completion {
         val key = AiSettings.apiKey(provider)
@@ -185,7 +185,7 @@ private class AnthropicCompleter : Completer {
         system: String,
         turns: List<ChatTurn>,
         thinking: Boolean,
-        onText: (Int) -> Unit,
+        onText: (Int, String) -> Unit,
         onThought: (String) -> Unit
     ): Completion {
         val messages = JSONArray()
@@ -214,7 +214,7 @@ private class AnthropicCompleter : Completer {
                         when (delta.optString("type")) {
                             "text_delta" -> {
                                 text.append(delta.optString("text"))
-                                onText(text.length)
+                                onText(text.length, text.toString())
                             }
                             "thinking_delta" -> onThought(delta.optString("thinking"))
                         }
@@ -253,7 +253,7 @@ private class GeminiDirectCompleter : Completer {
         system: String,
         turns: List<ChatTurn>,
         thinking: Boolean,
-        onText: (Int) -> Unit,
+        onText: (Int, String) -> Unit,
         onThought: (String) -> Unit
     ): Completion {
         val key = AiSettings.apiKey(provider)
@@ -274,7 +274,7 @@ private class GeminiDirectCompleter : Completer {
         system: String,
         turns: List<ChatTurn>,
         thinking: Boolean,
-        onText: (Int) -> Unit,
+        onText: (Int, String) -> Unit,
         onThought: (String) -> Unit
     ): Completion {
         val contents = JSONArray()
@@ -313,7 +313,7 @@ private class GeminiDirectCompleter : Completer {
                             onThought(piece)
                         } else {
                             text.append(piece)
-                            onText(text.length)
+                            onText(text.length, text.toString())
                         }
                     }
                 }
@@ -352,7 +352,8 @@ class OfflineService : AiService {
         prompt: String,
         enableHighThinking: Boolean,
         useTwoPass: Boolean,
-        onLog: (String) -> Unit
+        onLog: (String) -> Unit,
+        onScriptText: ((String) -> Unit)? = null
     ): Result<String> {
         onLog("⚡ Offline template generator (no AI is used)")
         return generateBpyScript(prompt, enableHighThinking)

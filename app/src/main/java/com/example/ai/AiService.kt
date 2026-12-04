@@ -36,7 +36,14 @@ interface AiService {
         prompt: String,
         enableHighThinking: Boolean = true,
         useTwoPass: Boolean = true,
-        onLog: (String) -> Unit
+        onLog: (String) -> Unit,
+        /**
+         * The script as the model writes it.
+         *
+         * The editor shows it while it arrives, so a slow model can be seen making
+         * progress rather than leaving the person watching a spinner.
+         */
+        onScriptText: ((String) -> Unit)? = null
     ): Result<String>
 
     /**

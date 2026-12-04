@@ -10,14 +10,17 @@ internal class Completion(val text: String, val truncated: Boolean)
 /** One streaming model call. Each provider implements only this. */
 internal interface Completer {
     /**
-     * @param onText   running number of characters received so far
+     * @param onText   the answer so far: how many characters, and the text itself.
+     *                The text is what lets the editor show the script while it is
+     *                being written, which is the only sign that a slow model is
+     *                getting somewhere.
      * @param onThought real reasoning text the provider returned (never invented by the app)
      */
     suspend fun complete(
         system: String,
         turns: List<ChatTurn>,
         thinking: Boolean,
-        onText: (Int) -> Unit,
+        onText: (Int, String) -> Unit,
         onThought: (String) -> Unit
     ): Completion
 }
@@ -36,7 +39,15 @@ internal class BpyPipeline(private val completer: Completer) {
         userPrompt: String,
         thinking: Boolean,
         twoPass: Boolean,
-        onLog: (String) -> Unit
+        onLog: (String) -> Unit,
+        /**
+         * The script as the model writes it.
+         *
+         * Only the script pass reports here. The planning pass has a shape of its own,
+         * and putting that in the editor would replace the script the person is reading
+         * with a list of parts.
+         */
+        onScriptText: ((String) -> Unit)? = null
     ): Result<String> {
         return try {
             var planJson: String? = null
@@ -62,7 +73,7 @@ internal class BpyPipeline(private val completer: Completer) {
 
             onLog(if (twoPass) "🧱 Step 2/2: writing the Blender script" else "🧱 Writing the Blender script")
             val scriptUser = ChatTurn("user", builder.buildScriptPrompt(userPrompt, planJson))
-            val code = writeAndCheck(listOf(scriptUser), thinking, "Writing script", onLog)
+            val code = writeAndCheck(listOf(scriptUser), thinking, "Writing script", onLog, onScriptText)
             Result.success(code)
         } catch (e: CancellationException) {
             throw e
@@ -78,9 +89,10 @@ internal class BpyPipeline(private val completer: Completer) {
         turns: List<ChatTurn>,
         thinking: Boolean,
         label: String,
-        onLog: (String) -> Unit
+        onLog: (String) -> Unit,
+        onScriptText: ((String) -> Unit)? = null
     ): String {
-        var completion = call(BPY_SYSTEM_PROMPT, turns, thinking, label, onLog)
+        var completion = call(BPY_SYSTEM_PROMPT, turns, thinking, label, onLog, onScriptText)
         var code = ScriptSanitizer.clean(completion.text)
 
         var part = 0
@@ -154,7 +166,8 @@ internal class BpyPipeline(private val completer: Completer) {
         turns: List<ChatTurn>,
         thinking: Boolean,
         label: String,
-        onLog: (String) -> Unit
+        onLog: (String) -> Unit,
+        onScriptText: ((String) -> Unit)? = null
     ): Completion {
         val started = System.currentTimeMillis()
         var lastStatus = 0L
@@ -180,7 +193,11 @@ internal class BpyPipeline(private val completer: Completer) {
             try {
                 outcome = completer.complete(
                     system, turns, thinking,
-                    onText = { chars ->
+                    onText = { chars, answer ->
+                        // The answer goes out as it arrives, so the editor can show the
+                        // script being written. A model that takes twenty minutes
+                        // otherwise shows nothing but a character count.
+                        onScriptText?.invoke(answer)
                         val now = System.currentTimeMillis()
                         if (now - lastStatus > 400) {
                             lastStatus = now
@@ -269,8 +286,9 @@ internal open class PipelineAiService(
         prompt: String,
         enableHighThinking: Boolean,
         useTwoPass: Boolean,
-        onLog: (String) -> Unit
-    ): Result<String> = pipeline.run(prompt, enableHighThinking, useTwoPass, onLog)
+        onLog: (String) -> Unit,
+        onScriptText: ((String) -> Unit)? = null
+    ): Result<String> = pipeline.run(prompt, enableHighThinking, useTwoPass, onLog, onScriptText)
 
     override suspend fun repairBpyScript(
         request: String,
