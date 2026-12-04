@@ -1036,6 +1036,7 @@ fun BpyModelLabScreen(
         ExportDialog(
             result = executionResult,
             onShare = { format -> viewModel.shareModelFile(context, format) },
+            onSaveToDevice = { viewModel.saveModelToDevice(context, executionResult) },
             onDismiss = { viewModel.setShowExportDialog(false) }
         )
     }
@@ -2592,6 +2593,7 @@ fun LogsBottomSheet(
 fun ExportDialog(
     result: com.example.data.model.ExecutionResult?,
     onShare: (String) -> Unit,
+    onSaveToDevice: () -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -2647,7 +2649,22 @@ fun ExportDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("GLB / glTF 2.0 Binary", color = TextPrimary, fontWeight = FontWeight.Bold)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("GLB / glTF 2.0 Binary", color = TextPrimary, fontWeight = FontWeight.Bold)
+                                Text(".glb", color = SignalCyan, fontFamily = RobotoMonoFontFamily, fontSize = 11.sp)
+                            }
+                            // The share is one button beside the name: it opens the share
+                            // sheet, which is how a model gets to another person.
+                            FilledTonalIconButton(
+                                onClick = { onShare("GLB"); onDismiss() },
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = PanelRaised,
+                                    contentColor = SignalCyan
+                                ),
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Outlined.IosShare, contentDescription = "Share .glb", modifier = Modifier.size(18.dp))
+                            }
                             Text("Share .glb", color = SignalCyan, fontFamily = RobotoMonoFontFamily)
                         }
                     }
@@ -2663,7 +2680,22 @@ fun ExportDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Wavefront 3D OBJ", color = TextPrimary, fontWeight = FontWeight.Bold)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Wavefront 3D OBJ", color = TextPrimary, fontWeight = FontWeight.Bold)
+                                Text(".obj", color = SignalCyan, fontFamily = RobotoMonoFontFamily, fontSize = 11.sp)
+                            }
+                            // The share is one button beside the name: it opens the share
+                            // sheet, which is how a model gets to another person.
+                            FilledTonalIconButton(
+                                onClick = { onShare("OBJ"); onDismiss() },
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = PanelRaised,
+                                    contentColor = SignalCyan
+                                ),
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Outlined.IosShare, contentDescription = "Share .obj", modifier = Modifier.size(18.dp))
+                            }
                             Text("Share .obj", color = SignalCyan, fontFamily = RobotoMonoFontFamily)
                         }
                     }
@@ -2679,7 +2711,22 @@ fun ExportDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Blender Python Script", color = TextPrimary, fontWeight = FontWeight.Bold)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Blender Python Script", color = TextPrimary, fontWeight = FontWeight.Bold)
+                                Text(".py", color = BlenderOrange, fontFamily = RobotoMonoFontFamily, fontSize = 11.sp)
+                            }
+                            // The share is one button beside the name: it opens the share
+                            // sheet, which is how a model gets to another person.
+                            FilledTonalIconButton(
+                                onClick = { onShare("PY"); onDismiss() },
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = PanelRaised,
+                                    contentColor = BlenderOrange
+                                ),
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Outlined.IosShare, contentDescription = "Share .py", modifier = Modifier.size(18.dp))
+                            }
                             Text("Share .py", color = BlenderOrange, fontFamily = RobotoMonoFontFamily)
                         }
                     }
@@ -2687,8 +2734,23 @@ fun ExportDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondary)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (result != null) {
+                    // Saving puts the file on the phone itself, where it can be found
+                    // later and opened by anything. Sharing hands it to another app.
+                    OutlinedButton(
+                        onClick = { onSaveToDevice(); onDismiss() },
+                        border = androidx.compose.foundation.BorderStroke(1.dp, HairlineUmber)
+                    ) {
+                        Icon(Icons.Outlined.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Save to device", color = TextPrimary, fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel", color = TextSecondary)
+                }
             }
         }
     )

@@ -1282,6 +1282,54 @@ print("Importing ${_currentTitle.value} generated via BPy Model Lab...")
         """.trimIndent()
     }
 
+    /**
+     * Puts the model in the phone's own Downloads folder.
+     *
+     * Sharing hands the file to another app. Sometimes the file is wanted on the phone
+     * itself, where it can be found later and opened by anything. The download folder is
+     * written through the system's own media store, so no permission is needed and the
+     * file shows up wherever files are looked for.
+     */
+    fun saveModelToDevice(context: Context, result: ExecutionResult?) {
+        if (result == null) {
+            Toast.makeText(context, "There is no model to save yet.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val source = result.glbFilePath?.let { File(it) }?.takeIf { it.exists() }
+            val bytes: ByteArray = if (source != null) {
+                source.readBytes()
+            } else {
+                val b64 = result.glbBase64?.substringAfter("base64,")
+                    ?: throw IllegalStateException("There is no model to save.")
+                android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+            }
+            val name = "BPy Model Lab/${safeFileName(_currentTitle.value)}.glb"
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
+                put(android.provider.MediaStore.Downloads.MIME_TYPE, "model/gltf-binary")
+                put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "Download/BPy Model Lab")
+                put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("The download folder did not accept the file.")
+            resolver.openOutputStream(uri)?.use { it.write(bytes) }
+            values.clear()
+            values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            Toast.makeText(context, "Saved to Download/BPy Model Lab", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(context, "Could not save the model: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** A file name with nothing in it that a file system would object to. */
+    private fun safeFileName(rawTitle: String): String {
+        val cleaned = rawTitle.replace(Regex("[^A-Za-z0-9._-]"), "-").trim('-', '.')
+        return cleaned.ifBlank { "model" }.take(60)
+    }
+
     fun shareModelFile(context: Context, format: String) {
         // The model on screen is the one the user wants to export. After a restart that is
         // the restored model, which is not in the last run's result — exporting the run
