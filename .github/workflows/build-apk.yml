@@ -82,6 +82,12 @@ jobs:
           ls -la engine_bundle
           du -sh engine_bundle/*
 
+      - name: Check the engine wrapper
+        # The wrapper carries the helper library as a string of Python, so a mistake in
+        # it is not found by the compiler. It is found here instead, rather than on the
+        # phone where the whole engine stops.
+        run: python3 tools/check_engine_wrapper.py
+
       - name: Check the viewport script
         # The viewport is a page of JavaScript in a WebView. A mistake in it does not
         # show on the screen: the page simply never draws. This catches it here rather

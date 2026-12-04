@@ -1644,134 +1644,6 @@ def fix_materials(bpy):
                 b.inputs["Base Color"].default_value = (0.96, 0.47, 0.13, 1.0)
             obj.data.materials.append(default_mat)
 
-
-def shader_to_principled(mat):
-    """Rebuilds a material made from the older shader nodes as a Principled one.
-
-    The exporter reads a Principled shader and nothing else, so a material built from
-    a glass node, a transparent node and a light path switch arrives at the other end
-    as plain white. This reads that arrangement and writes an equivalent Principled
-    shader in its place, leaving the original nodes where they were.
-
-    What can be carried over: the colour, the roughness, the index of refraction, the
-    transparency, and the emission. What cannot: a texture wired into one of those
-    older nodes, because the exporter has no way to describe that arrangement.
-    """
-    try:
-        nt = mat.node_tree
-        out = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"), None)
-        if out is None or not out.inputs["Surface"].is_linked:
-            return None
-        source = out.inputs["Surface"].links[0].from_node
-
-        # A switch on whether the ray is a shadow ray is how the older way of writing
-        # glass keeps a pane from casting a black shadow. The Principled shader does
-        # the same thing on its own, so the branch that handles the shadow is dropped
-        # and the other one is kept.
-        if source.type == "MIX_SHADER":
-            factor = None
-            if source.inputs[0].is_linked:
-                factor = source.inputs[0].links[0].from_node
-            if factor is not None and factor.type == "LIGHT_PATH":
-                shadow_socket = "Is Shadow Ray"
-                if shadow_socket in factor.outputs:
-                    try:
-                        if factor.outputs[shadow_socket].links:
-                            source = source.inputs[2].links[0].from_node
-                    except Exception:
-                        pass
-
-        def linked_value(socket, default=None):
-            try:
-                if socket.is_linked:
-                    return None            # a texture is there; it cannot be carried
-                return socket.default_value
-            except Exception:
-                return default
-
-        colour = (0.8, 0.8, 0.8, 1.0)
-        roughness = 0.5
-        metallic = 0.0
-        transmission = 0.0
-        ior = 1.45
-        alpha = 1.0
-        emission = None
-        emission_strength = 0.0
-
-        if source.type == "BSDF_GLASS":
-            colour = linked_value(source.inputs["Color"], colour) or colour
-            roughness = linked_value(source.inputs["Roughness"], roughness) or roughness
-            ior = linked_value(source.inputs["IOR"], ior) or ior
-            transmission = 1.0
-        elif source.type == "BSDF_TRANSPARENT":
-            alpha = 0.0
-            transmission = 1.0
-        elif source.type == "BSDF_DIFFUSE":
-            colour = linked_value(source.inputs["Color"], colour) or colour
-            roughness = linked_value(source.inputs["Roughness"], roughness) or roughness
-        elif source.type == "BSDF_GLOSSY":
-            colour = linked_value(source.inputs["Color"], colour) or colour
-            roughness = linked_value(source.inputs["Roughness"], roughness) or roughness
-            metallic = 1.0
-        elif source.type == "EMISSION":
-            emission = linked_value(source.inputs["Color"], (1.0, 1.0, 1.0, 1.0))
-            emission_strength = linked_value(source.inputs["Strength"], 1.0) or 1.0
-        elif source.type == "ADD_SHADER":
-            # Two shaders added together: the brighter of the two colours, and the
-            # emission of either of them.
-            first = source.inputs[0].links[0].from_node if source.inputs[0].is_linked else None
-            second = source.inputs[1].links[0].from_node if source.inputs[1].is_linked else None
-            if first is not None and second is not None:
-                if first.type == "EMISSION":
-                    emission = linked_value(first.inputs["Color"], (1.0, 1.0, 1.0, 1.0))
-                    emission_strength = linked_value(first.inputs["Strength"], 1.0) or 1.0
-                if second.type == "EMISSION":
-                    emission = linked_value(second.inputs["Color"], emission or (1.0, 1.0, 1.0, 1.0))
-                    emission_strength = emission_strength + (linked_value(second.inputs["Strength"], 0.0) or 0.0)
-                if first.type == "BSDF_DIFFUSE":
-                    colour = linked_value(first.inputs["Color"], colour) or colour
-                if second.type == "BSDF_DIFFUSE":
-                    colour = linked_value(second.inputs["Color"], colour) or colour
-        else:
-            return None
-
-        # The material is given a Principled shader of its own, and the output is
-        # pointed at it. The old nodes stay, so nothing the script wrote is lost.
-        mat.use_nodes = True
-        nt = mat.node_tree
-        bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
-        if bsdf is None:
-            bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-        out = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"), None)
-        if out is None:
-            out = nt.nodes.new("ShaderNodeOutputMaterial")
-        for link in list(out.inputs["Surface"].links):
-            nt.links.remove(link)
-        nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
-
-        bsdf.inputs["Base Color"].default_value = colour
-        bsdf.inputs["Roughness"].default_value = roughness
-        bsdf.inputs["Metallic"].default_value = metallic
-        bsdf.inputs["Alpha"].default_value = alpha
-        try:
-            for socket in ("Transmission Weight", "Transmission"):
-                if socket in bsdf.inputs:
-                    bsdf.inputs[socket].default_value = transmission
-                    break
-            if "IOR" in bsdf.inputs:
-                bsdf.inputs["IOR"].default_value = ior
-            if transmission > 0.0 and hasattr(bsdf, "use_transparent_shadow"):
-                bsdf.use_transparent_shadow = True
-            if emission is not None:
-                bsdf.inputs["Emission Color"].default_value = emission
-                bsdf.inputs["Emission Strength"].default_value = emission_strength
-        except Exception as ex:
-            print("[material] %s: could not set every input (%s)" % (mat.name, ex))
-        return bsdf
-    except Exception as ex:
-        print("[material] %s: could not be rebuilt (%s)" % (mat.name, ex))
-        return None
-
 '''
 
 
@@ -1887,7 +1759,12 @@ def main():
             try:
                 exec(compile(PRELUDE_SRC, "bpy_prelude.py", "exec"), script_ns)
             except BaseException:
-                log("[prelude] helper library failed to load: " + traceback.format_exc().splitlines()[-1])
+                # The helper library is what every script is built on. If it does not
+                # load, every script fails in a way that has nothing to do with the
+                # script, so this is said plainly rather than passed over.
+                detail = traceback.format_exc().splitlines()[-1]
+                log("[prelude] helper library failed to load: " + detail)
+                raise RuntimeError("The helper library did not load: " + detail)
             try:
                 steps, dropped = prepare_user_code(src)
             except SyntaxError as se:
