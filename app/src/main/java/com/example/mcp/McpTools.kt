@@ -96,7 +96,7 @@ class McpTools(private val context: Context) {
         )))
         .put(tool("bpy_list_skills", "List the skill library: one line per skill, saying what it is for. Read this before building anything unfamiliar, then fetch the one you need.", schema()))
         .put(tool("bpy_viewport_info", "What the phone's viewport is actually showing: whether the stage is ready, how many objects it holds, where the camera is, how big the model is on screen, and what the renderer last drew. Call this when a model has been built but nothing appears, to tell a model that is out of frame from a model that was never added.", schema()))
-        .put(tool("bpy_render_preview", "Render the model with Blender itself and get the picture back. This is not the phone's viewport: it is Blender's own renderer, with its own materials, lights and colour management, so it is what the model will look like anywhere else. Slower than the viewport and far more truthful about glass, metal and anything else that depends on a real renderer.", schema(
+        .put(tool("bpy_render_preview", "Ask the phone to draw a picture of the model with Blender's own renderer. This phone's Blender has no working renderer: the engine ships without Cycles, and the one that is there takes the application down when it is asked to draw. So this tool says so rather than pretending. The phone's own viewport is what to use for a picture, and it shows the materials.", schema(
             "view" to str("iso, front, side or top. Default iso."),
             "samples" to num("How many samples to render with. Default 24; fewer is faster and rougher.")
         )))
@@ -1234,7 +1234,14 @@ class McpTools(private val context: Context) {
         if (!outFile.exists() || outFile.length() < 64) {
             val note = result.logs.lastOrNull { it.startsWith("[render]") }
                 ?: result.logs.takeLast(3).joinToString("\n")
-            return textResult("The render produced no picture.\n\n$note", isError = true)
+            return textResult(
+                "This phone's Blender cannot draw a picture. The engine ships without " +
+                    "Cycles, and the renderer that is there takes the application down " +
+                    "when it is asked to draw, so the call is never made.\n\n" +
+                    "$note\n\nUse bpy_get_viewport instead: it photographs the phone's " +
+                    "own viewport, which shows the materials and the lighting.",
+                isError = true
+            )
         }
         val bytes = outFile.readBytes()
         val encoded = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)

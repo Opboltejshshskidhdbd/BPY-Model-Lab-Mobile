@@ -1374,19 +1374,13 @@ def render_preview(path=None, engine="CYCLES", samples=24, width=640, height=480
     if used is None:
         raise RuntimeError("No renderer could be started on this phone.")
 
-    bpy.ops.render.render(write_still=True)
-    if not os.path.exists(path):
-        # The full render may not produce a picture on a phone without a drawing
-        # context. The viewport's own renderer can: it draws what the viewport shows,
-        # materials and all, which is the preview a person would recognise.
-        try:
-            bpy.ops.render.opengl(write_still=True, view_context=False)
-            print("[render] the full render produced nothing; the viewport renderer was used")
-        except Exception as ex:
-            print("[render] neither renderer produced a picture: %s" % ex)
-    print("[render] %s with %s -> %s (%d bytes)" % (os.path.basename(path), used, path,
-                                                    os.path.getsize(path) if os.path.exists(path) else 0))
-    return path
+    # The render itself is replaced by the wrapper before the script runs, because the
+    # renderer is not part of this build and asking for a picture takes the application
+    # down. So there is no picture to be had, and saying so is better than returning
+    # an empty file.
+    print("[render] this phone's Blender cannot draw a picture: the renderer is not in "
+          "the build. Use the phone's own viewport, which shows the materials.")
+    return None
 
 
 
@@ -1582,6 +1576,10 @@ def adapt_source(src, out_dir):
         risky = (
             re.search(r"\.cycles\b", line)
             or re.search(r"addons\[[\"']cycles[\"']\]", line)
+            # The renderer is not part of this build. Asking for a picture takes the
+            # whole application down on the phone, solid and wireframe do not, so the
+            # call is replaced rather than run.
+            or re.search(r"bpy\.ops\.render\.", line)
         )
         if (risky and stripped and not stripped.startswith("#")
                 and not stripped.endswith(":") and not stripped.endswith(("(", "[", "{", ","))):

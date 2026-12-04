@@ -146,7 +146,7 @@
       renderer.setSize(window.innerWidth, window.innerHeight);
       // Full device pixel ratio, up to 2x. The viewer only draws a frame when something
       // actually changes, so the sharper image costs nothing while the scene is at rest.
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       // AgX is the colour transform Blender itself uses since 4.0: highlights roll off
       // instead of clipping to white, and a bright metal or a glass keeps its colour.
@@ -171,7 +171,7 @@
       try {
         const pmrem = new THREE.PMREMGenerator(renderer);
         const envScene = new THREE.Scene();
-        const dome = new THREE.SphereGeometry(40, 32, 16);
+        const dome = new THREE.SphereGeometry(40, 16, 8);
         const dp = dome.attributes.position;
         const dc = [];
         for (let i = 0; i < dp.count; i++) {
@@ -210,7 +210,7 @@
       keyLight.castShadow = true;
       // The shadow map is fitted to the area the model sits in, so the shadows land
       // under the object instead of being cut off or spread so wide they go blocky.
-      keyLight.shadow.mapSize.set(1024, 1024);
+      keyLight.shadow.mapSize.set(512, 512);
       const shadowCam = keyLight.shadow.camera;
       shadowCam.near = 0.5;
       shadowCam.far = 60;
@@ -227,7 +227,7 @@
       scene.add(fillLight);
 
       // Stud/Meter Grid Ground (offset slightly below origin to prevent z-fighting with models)
-      gridHelper = new THREE.GridHelper(14, 28, 0xF57921, 0x3A3128);
+      gridHelper = new THREE.GridHelper(14, 14, 0xF57921, 0x3A3128);
       gridHelper.material.transparent = true;
       gridHelper.material.opacity = 0.55;
       gridHelper.position.y = -0.005;
