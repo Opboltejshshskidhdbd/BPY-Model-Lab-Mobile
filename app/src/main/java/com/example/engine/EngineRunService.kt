@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
@@ -54,10 +55,27 @@ class EngineRunService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             ))
             .build()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        // Coming into the foreground can be refused. A run that begins while the app is
+        // still opening happens before the window is on the screen, and Android treats
+        // that as the background: the call is refused, and the system then takes the
+        // application down for not having become a foreground service in time.
+        //
+        // The refusal is caught here, so the run carries on without the service. What
+        // keeps the engine alive is the wake lock held alongside it; the service is a
+        // convenience — a notification, and a way to stop the run from the shade.
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: Throwable) {
+            Log.w("EngineRunService", "the foreground service was refused; the run continues on the wake lock alone", e)
+            try {
+                startForeground(NOTIFICATION_ID, notification)
+            } catch (_: Throwable) {
+                stopSelf()
+            }
         }
         return START_STICKY
     }
@@ -92,6 +110,10 @@ class EngineRunService : Service() {
                 // Android refuses to start a foreground service from the background on
                 // newer versions. The wake lock still holds the run, so this is a
                 // convenience rather than a requirement.
+                try {
+                    context.startService(intent)
+                } catch (_: Throwable) {
+                }
             }
         }
 

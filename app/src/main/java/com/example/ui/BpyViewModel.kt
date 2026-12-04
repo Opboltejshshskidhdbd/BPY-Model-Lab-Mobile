@@ -71,6 +71,24 @@ const val MAX_TITLE_LEN = 120
 
 class BpyViewModel(application: Application) : AndroidViewModel(application) {
 
+    /**
+     * Set when a run is wanted but the window is not on screen yet.
+     *
+     * The activity runs it as soon as the app is resumed. A run started before the
+     * window exists would be refused a foreground service, and that refusal used to take
+     * the application down on every launch.
+     */
+    private val _autoRunPending = MutableStateFlow(false)
+    val autoRunPending: StateFlow<Boolean> = _autoRunPending.asStateFlow()
+
+    /** Called when the window is on screen and the run may safely begin. */
+    fun runPendingAutoRun() {
+        if (_autoRunPending.value) {
+            _autoRunPending.value = false
+            executeCurrentScript()
+        }
+    }
+
     private val db = AppDatabase.getDatabase(application)
     private val scriptDao = db.scriptDao()
     private val engine = BpyEngine()
@@ -329,7 +347,12 @@ class BpyViewModel(application: Application) : AndroidViewModel(application) {
         val cancelled = prefs.getBoolean("last_run_cancelled", false)
         val worthAutoRunning = lastMs < 0L || (lastMs <= AUTO_RUN_SAFE_MS && !cancelled)
         if (worthAutoRunning) {
-            executeCurrentScript()
+            // The auto-run waits for the window to be on screen before it begins. It is
+            // tempting to start it here, but this runs before the window exists: the
+            // service that keeps a run alive would then be refused, and Android took the
+            // application down for it. Waiting a moment is the difference between a run
+            // that works and a crash on every launch.
+            _autoRunPending.value = true
         }
     }
 

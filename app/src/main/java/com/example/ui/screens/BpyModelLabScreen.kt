@@ -349,7 +349,21 @@ fun BpyModelLabScreen(
     viewModel: BpyViewModel,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
+    // The auto-run is a run that was asked for while the window was not on screen yet.
+    // It begins on the first resume, when a foreground service will actually be allowed
+    // to start. Starting it in the view model's init would have been refused, and that
+    // refusal took the application down.
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                viewModel.runPendingAutoRun()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val currentTitle by viewModel.currentTitle.collectAsState()
     // currentCode is deliberately NOT read here. It changes on every keystroke, and a read
     // at this level would invalidate the whole screen — viewport WebView included — on
