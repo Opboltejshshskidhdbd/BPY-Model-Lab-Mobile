@@ -53,3 +53,6 @@ Pasted content.txt
 
 # Scratch files from the checks
 .work/
+
+# The engine wrapper lives in the app assets; a copy at the root is not wanted.
+/engine_wrapper.py
