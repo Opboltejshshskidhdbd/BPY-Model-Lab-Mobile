@@ -1355,8 +1355,10 @@ def render_preview(path=None, engine="CYCLES", samples=24, width=640, height=480
     except Exception:
         pass
 
+    # The phone carries two engines: EEVEE and Workbench. Cycles is not in the build,
+    # and the name EEVEE has is the one from Blender 5, not the one from 4.
     used = None
-    for candidate in ([engine] if engine else []) + ["BLENDER_EEVEE_NEXT", "CYCLES"]:
+    for candidate in ([engine] if engine else []) + ["BLENDER_EEVEE", "BLENDER_WORKBENCH"]:
         if not candidate:
             continue
         try:
@@ -1373,6 +1375,15 @@ def render_preview(path=None, engine="CYCLES", samples=24, width=640, height=480
         raise RuntimeError("No renderer could be started on this phone.")
 
     bpy.ops.render.render(write_still=True)
+    if not os.path.exists(path):
+        # The full render may not produce a picture on a phone without a drawing
+        # context. The viewport's own renderer can: it draws what the viewport shows,
+        # materials and all, which is the preview a person would recognise.
+        try:
+            bpy.ops.render.opengl(write_still=True, view_context=False)
+            print("[render] the full render produced nothing; the viewport renderer was used")
+        except Exception as ex:
+            print("[render] neither renderer produced a picture: %s" % ex)
     print("[render] %s with %s -> %s (%d bytes)" % (os.path.basename(path), used, path,
                                                     os.path.getsize(path) if os.path.exists(path) else 0))
     return path
@@ -1572,7 +1583,6 @@ def adapt_source(src, out_dir):
         risky = (
             re.search(r"\.cycles\b", line)
             or re.search(r"addons\[[\"']cycles[\"']\]", line)
-            or re.search(r"bpy\.ops\.render\.", line)
         )
         if (risky and stripped and not stripped.startswith("#")
                 and not stripped.endswith(":") and not stripped.endswith(("(", "[", "{", ","))):
