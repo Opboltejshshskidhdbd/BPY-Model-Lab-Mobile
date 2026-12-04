@@ -271,7 +271,7 @@ internal open class PipelineAiService(
         return try {
             val out = completer.complete(
                 "You are a helpful assistant. Reply with plain text only, no Markdown.",
-                listOf(ChatTurn("user", prompt)), false, {}, {}
+                listOf(ChatTurn("user", prompt)), false, { _, _ -> }, {}
             )
             if (out.text.isBlank()) Result.failure(IllegalStateException("Empty response"))
             else Result.success(out.text.trim())
